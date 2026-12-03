@@ -3,6 +3,7 @@ import { onMounted, ref } from 'vue'
 import { usePeopleStore, peopleLabel } from '@/stores/people'
 import InfoTip from '@/components/InfoTip.vue'
 import { Button } from '@/components/ui/button'
+import { Trash2 } from '@lucide/vue'
 import {
   AlertDialog,
   AlertDialogContent,
@@ -31,7 +32,7 @@ async function run(fn: () => Promise<void>) {
 }
 </script>
 <template>
-  <div class="flex flex-col gap-4 text-sm">
+  <div class="flex flex-col gap-3 text-sm">
     <div class="flex items-center gap-2">
       <label class="flex items-center gap-2 font-medium"
         ><input
@@ -43,49 +44,71 @@ async function run(fn: () => Promise<void>) {
           @change="
             run(() => store.change({ enabled: ($event.target as HTMLInputElement).checked }))
           "
-        />People for my library</label
+        />People</label
       >
       <InfoTip label="People" doc="/features/people">
         Find faces in photos, group people, and keep the names and corrections you choose. Only you
         can see your people.
       </InfoTip>
     </div>
-    <p v-if="store.preference?.reason" role="status">{{ peopleLabel(store.preference.reason) }}</p>
-    <div v-if="store.preference?.enabled && store.status" class="flex flex-col gap-2">
-      <progress
-        class="h-2 w-full accent-primary"
-        :max="Math.max(1, store.status.total)"
-        :value="store.status.ready"
-        aria-label="People indexing progress"
-      />
-      <p>
-        {{ store.status.ready }} / {{ store.status.total }} photos processed ·
-        {{ store.status.failed }} failed
+    <div class="flex flex-col gap-3 pl-6">
+      <p v-if="store.preference?.reason" role="status">
+        {{ peopleLabel(store.preference.reason) }}
       </p>
-      <p v-if="store.device" class="text-muted-foreground">
-        This device: {{ store.device === 'webgpu' ? 'WebGPU' : 'Browser CPU' }}
+      <template v-if="store.preference?.enabled && store.status">
+        <div
+          role="progressbar"
+          aria-label="People indexing progress"
+          aria-valuemin="0"
+          :aria-valuemax="store.status.total"
+          :aria-valuenow="store.status.ready"
+          class="bg-secondary flex h-1 w-full overflow-hidden rounded-full"
+        >
+          <div
+            class="bg-primary transition-[width]"
+            :style="{ width: `${(100 * store.status.ready) / Math.max(1, store.status.total)}%` }"
+          />
+          <div
+            class="bg-destructive"
+            :style="{ width: `${(100 * store.status.failed) / Math.max(1, store.status.total)}%` }"
+          />
+        </div>
+        <div class="text-muted-foreground flex flex-col gap-1 text-xs">
+          <p>
+            {{ store.status.ready }} / {{ store.status.total }} photos processed ·
+            {{ store.status.failed }} failed
+          </p>
+          <p v-if="store.device">
+            This device: {{ store.device === 'webgpu' ? 'WebGPU' : 'Browser CPU' }}
+          </p>
+          <p v-if="store.status.waitReason && !store.preference?.reason" role="status">
+            {{ peopleLabel(store.status.waitReason) }}
+          </p>
+          <p v-if="store.message" role="status">{{ store.message }}</p>
+        </div>
+      </template>
+      <p v-if="error || store.error" role="alert" class="text-destructive">
+        {{ error || store.error }}
       </p>
-      <p v-if="store.status.waitReason && !store.preference?.reason" role="status">
-        {{ peopleLabel(store.status.waitReason) }}
-      </p>
-      <p v-if="store.message" role="status">{{ store.message }}</p>
       <div class="flex flex-wrap gap-2">
+        <template v-if="store.preference?.enabled && store.status">
+          <Button
+            variant="outline"
+            :disabled="busy"
+            @click="run(() => store.change({ paused: !store.preference?.paused }))"
+            >{{ store.preference?.paused ? 'Resume processing' : 'Pause processing' }}</Button
+          ><Button variant="outline" :disabled="busy" @click="run(store.retry)"
+            >Retry failed photos</Button
+          >
+        </template>
         <Button
-          variant="outline"
-          :disabled="busy"
-          @click="run(() => store.change({ paused: !store.preference?.paused }))"
-          >{{ store.preference?.paused ? 'Resume processing' : 'Pause processing' }}</Button
-        ><Button variant="outline" :disabled="busy" @click="run(store.retry)"
-          >Retry failed photos</Button
+          variant="ghost"
+          class="text-destructive hover:text-destructive ml-auto has-[>svg]:px-2"
+          @click="confirm = true"
+          ><Trash2 />Delete all face data</Button
         >
       </div>
     </div>
-    <p v-if="error || store.error" role="alert" class="text-destructive">
-      {{ error || store.error }}
-    </p>
-    <Button variant="outline" class="self-start" @click="confirm = true"
-      >Delete all face data</Button
-    >
     <AlertDialog :open="confirm" @update:open="confirm = $event"
       ><AlertDialogContent
         ><AlertDialogHeader
