@@ -41,8 +41,7 @@ interface LocalItem extends PickedFile {
   index?: boolean
 }
 /** Photos too odd for createImageBitmap or not photos at all stay with the server. */
-const browserIndexable = (path: string) =>
-  /\.(jpe?g|png|webp|gif|bmp|ico|jfif)$/i.test(path)
+const browserIndexable = (path: string) => /\.(jpe?g|png|webp|gif|bmp|ico|jfif)$/i.test(path)
 export interface IndexingProgress {
   total: number
   done: number
@@ -119,7 +118,6 @@ export const useUploadsStore = defineStore('uploads', () => {
   const total = ref(0)
   const page = ref(1)
   const local = ref<LocalItem[]>([])
-  const maxFileBytes = ref(600 * 1024 ** 2)
   const revision = ref(0)
   const error = ref('')
   const submitting = ref(false)
@@ -198,7 +196,6 @@ export const useUploadsStore = defineStore('uploads', () => {
       const data = await uploadCall<{
         batches: UploadBatch[]
         total: number
-        maxFileBytes: number
         activeCount?: number
         failedCount?: number
       }>(`/uploads?page=${page.value}`, 'get', undefined, sessionController.signal)
@@ -224,7 +221,6 @@ export const useUploadsStore = defineStore('uploads', () => {
       serverFailed.value = data.failedCount ?? 0
       batches.value = data.batches
       total.value = data.total
-      maxFileBytes.value = data.maxFileBytes
       error.value = ''
     } catch (e) {
       if (seq === refreshSequence)
@@ -310,9 +306,7 @@ export const useUploadsStore = defineStore('uploads', () => {
         }
       }
       if (gen !== generation) return
-      const eligible = jobs.filter(
-        (i) => supportedUpload(i.path) && i.file.size <= maxFileBytes.value,
-      )
+      const eligible = jobs.filter((i) => supportedUpload(i.path))
       // Placement can change between uploads, so ask once per batch.
       await browserAi.refreshCapabilities(true)
       if (browserAi.imageInBrowser) {
@@ -500,7 +494,6 @@ export const useUploadsStore = defineStore('uploads', () => {
     total,
     page,
     local,
-    maxFileBytes,
     revision,
     error,
     submitting,
