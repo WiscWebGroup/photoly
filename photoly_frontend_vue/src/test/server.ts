@@ -45,9 +45,7 @@ export const server = setupServer(
   http.get(`${API}/maintenance/status`, () => ok({ mode: 'off' })),
   http.get(`${API}/demo`, () => json({ msgCode: 200, t: { enabled: false } })),
   http.get(`${API}/user/storage/sources`, () => ok([])),
-  http.get(`${API}/uploads`, () =>
-    json({ msgCode: 200, t: { batches: [], total: 0, maxFileBytes: 629145600 } }),
-  ),
+  http.get(`${API}/uploads`, () => json({ msgCode: 200, t: { batches: [], total: 0 } })),
   http.get(`${API}/admin/user-groups`, () =>
     json({
       msgCode: 200,

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"log"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/WiscWebGroup/photoly/photoly_server/internal/app"
@@ -126,7 +127,8 @@ func newWithRouter(ctx context.Context, cfg app.Config, openapi []byte, mux app.
 			r.URL.Path = p[:len(p)-1]
 			r.URL.RawPath = ""
 		}
-		if cfg.MaxContentLength > 0 {
+		// Upload file bodies have no per-file size limit.
+		if cfg.MaxContentLength > 0 && !(r.Method == http.MethodPut && strings.HasPrefix(r.URL.Path, "/uploads/") && strings.HasSuffix(r.URL.Path, "/content")) {
 			r.Body = http.MaxBytesReader(w, r.Body, cfg.MaxContentLength)
 		}
 		mux.ServeHTTP(w, r)

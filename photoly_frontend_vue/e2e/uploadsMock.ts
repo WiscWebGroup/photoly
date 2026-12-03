@@ -48,21 +48,18 @@ export async function mockUploads(
           ),
         })),
         total: batches.length,
-        maxFileBytes: 629145600,
       }
     } else if (parts[2] === 'items' && parts.length === 3 && request.method() === 'POST') {
       items.push(
-        ...request
-          .postDataJSON()
-          .items.map((i: UploadItem) => ({
-            ...i,
-            batchId: parts[1]!,
-            state: 'pending',
-            error: null,
-            photoId: null,
-            nsId: null,
-            sourceId: null,
-          })),
+        ...request.postDataJSON().items.map((i: UploadItem) => ({
+          ...i,
+          batchId: parts[1]!,
+          state: 'pending',
+          error: null,
+          photoId: null,
+          nsId: null,
+          sourceId: null,
+        })),
       )
     } else if (parts[2] === 'items' && parts.length === 3) {
       const all = items.filter((i) => i.batchId === parts[1]),

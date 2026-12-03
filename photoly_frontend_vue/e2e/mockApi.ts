@@ -82,7 +82,7 @@ const defaults: Record<string, Reply> = {
     ready: false,
     reason: 'disabled',
   }),
-  '/uploads': ok({ batches: [], total: 0, maxFileBytes: 629145600 }),
+  '/uploads': ok({ batches: [], total: 0 }),
   '/admin/user-groups': ok([
     { id: 1, name: 'Default', maxStorageBytes: 50000000000, isDefault: true, memberCount: 3 },
   ]),
