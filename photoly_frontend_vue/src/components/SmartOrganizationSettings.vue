@@ -134,11 +134,12 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div aria-label="Smart Organization settings" class="space-y-4 rounded-xl border bg-card p-5 shadow-xs">
+  <div aria-label="Smart Organization settings" class="space-y-4 rounded-[14px] border bg-card p-5">
     <div v-for="f in features" :key="f.key" class="flex items-center gap-2 text-sm font-medium">
       <label class="flex items-center gap-2">
         <input
           type="checkbox"
+          class="accent-primary size-4"
           :aria-label="`Enable ${f.label}`"
           :checked="isOn(f.key)"
           :disabled="busy || !settings || (!settings.available && !settings[f.key])"
@@ -149,7 +150,7 @@ onBeforeUnmount(() => {
     <p v-if="settings?.reason || status?.reason" role="status" class="text-sm">
       {{ smartReason(settings?.reason || status?.reason) }}
     </p>
-    <div v-if="status" class="text-sm" aria-live="polite">
+    <div v-if="status" class="text-muted-foreground pl-6 text-xs" aria-live="polite">
       <p>
         {{ status.processed }} / {{ status.total }} media inspected · {{ status.failed }} failed
       </p>
@@ -168,7 +169,7 @@ onBeforeUnmount(() => {
         >
       </p>
     </div>
-    <div class="flex flex-wrap gap-2">
+    <div class="flex flex-wrap gap-2 pl-6">
       <Button
         variant="outline"
         :disabled="busy || !settings?.enabled || !settings?.available"
@@ -178,6 +179,8 @@ onBeforeUnmount(() => {
       <Button v-if="error" variant="outline" :disabled="busy" @click="load()">Retry loading</Button>
     </div>
     <p v-if="error" role="alert" class="text-sm text-destructive">{{ error }}</p>
+    <!-- Extra smart features (People) slot in below the metadata toggles, divided by a hairline. -->
+    <div v-if="$slots.default" class="border-t pt-4"><slot /></div>
     <details class="rounded-lg border p-3">
       <summary class="cursor-pointer text-sm font-medium">
         Deleted smart items

@@ -266,7 +266,7 @@ onBeforeUnmount(() => {
       <p class="text-muted-foreground">
         Enable People in your account settings when AI access is available.
       </p>
-      <router-link class="text-primary hover:underline" to="/home/ManagePart#people"
+      <router-link class="text-primary hover:underline" to="/home/ManagePart#smart"
         >People settings</router-link
       >
     </div>
@@ -279,7 +279,7 @@ onBeforeUnmount(() => {
               Familiar faces, together across your library.
             </p>
           </div>
-          <router-link class="text-primary text-sm hover:underline" to="/home/ManagePart#people"
+          <router-link class="text-primary text-sm hover:underline" to="/home/ManagePart#smart"
             >Settings</router-link
           >
         </header>

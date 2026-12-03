@@ -14,3 +14,6 @@ backup_data/
 .agents
 skills-lock.json
 .mcp.json
+
+# Stitch exports (local design snapshots)
+.stitch/

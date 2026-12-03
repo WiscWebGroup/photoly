@@ -164,7 +164,7 @@ test('viewer and gallery open the whole-library person page', async ({ page }) =
 })
 test('settings pause, opt-out hides entry, and clear requires confirmation', async ({ page }) => {
   const calls = await mockApi(page, routes())
-  await page.goto('/home/ManagePart#people')
+  await page.goto('/home/ManagePart#smart')
   await page.getByRole('button', { name: 'Pause processing' }).click()
   await expect(page.getByRole('button', { name: 'Resume processing' })).toBeVisible()
   await page.getByRole('button', { name: 'Delete all face data', exact: true }).click()

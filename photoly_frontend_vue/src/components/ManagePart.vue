@@ -73,7 +73,6 @@ const allSections = [
   { id: 'profile', label: 'Profile' },
   { id: 'password', label: 'Password' },
   { id: 'smart', label: 'Smart Organization' },
-  { id: 'people', label: 'People' },
   { id: 'storage', label: 'Storage' },
   { id: 'ai', label: 'AI on this device' },
   { id: 'api', label: 'API tokens' },
@@ -312,7 +311,6 @@ onMounted(() => {
             v-for="row in [
               { id: 'password', label: 'Password', icon: KeyRound, meta: '' },
               { id: 'smart', label: 'Smart Organization', icon: Sparkles, meta: '' },
-              { id: 'people', label: 'People', icon: Sparkles, meta: '' },
               { id: 'storage', label: 'Storage', icon: HardDrive, meta: '' },
               ...(hasAiSettings
                 ? [{ id: 'ai', label: 'AI on this device', icon: Cpu, meta: '' }]
@@ -519,23 +517,13 @@ onMounted(() => {
           Smart Organization
         </h2>
         <p class="text-muted-foreground text-sm">
-          Sorts photos and videos into camera and lens tags, and trip galleries from time and place.
+          Sorts photos and videos into camera and lens tags, trip galleries from time and place, and
+          groups faces into people.
         </p>
       </div>
-      <SmartOrganizationSettings class="max-w-[560px]" />
-    </section>
-
-    <section
-      v-show="showSection('people')"
-      id="people"
-      aria-labelledby="people-h"
-      class="grid scroll-mt-14 gap-x-12 gap-y-5 border-b pb-8 max-md:border-b-0 md:grid-cols-[minmax(0,280px)_minmax(0,1fr)]"
-    >
-      <div>
-        <h2 id="people-h" class="mb-1 text-base font-semibold max-md:text-2xl">People</h2>
-        <p class="text-muted-foreground text-sm">Find and organize people in your photos.</p>
-      </div>
-      <PeopleSettings class="max-w-[560px]" />
+      <SmartOrganizationSettings class="max-w-[560px]"
+        ><PeopleSettings
+      /></SmartOrganizationSettings>
     </section>
 
     <section
