@@ -22,7 +22,10 @@ func TestMediaClassification(t *testing.T) {
 		{"people", "jpg", Meta{}, []string{}},
 		{"Screenshot", "mp4", Meta{"ImageCaptureType": int64(2)}, []string{}},
 		{"wide", "raw", Meta{}, []string{}},
-		{"narrow", "jpg", Meta{"ImageWidth": int64(4999), "ImageHeight": int64(2000)}, []string{}},
+		{"narrow", "jpg", Meta{"ImageWidth": int64(4599), "ImageHeight": int64(2000)}, []string{}},
+		{"cinemascope", "jpg", Meta{"ImageWidth": int64(2000), "ImageHeight": int64(851)}, []string{"panorama"}},
+		{"rotated", "jpg", Meta{"ImageWidth": int64(851), "ImageHeight": int64(2000), "Orientation": int64(6)}, []string{"panorama"}},
+		{"tallphone", "png", Meta{"ImageWidth": int64(1080), "ImageHeight": int64(2520)}, []string{}},
 		{"IMG", "jpg", Meta{"ProjectionType": "equirectangular"}, []string{"panorama"}},
 	} {
 		t.Run(c.name+"."+c.format, func(t *testing.T) {

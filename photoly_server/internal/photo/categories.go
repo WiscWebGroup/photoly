@@ -27,11 +27,14 @@ func classifyMedia(name, format string, m Meta) []string {
 	}
 	w, _ := num(m, "ImageWidth")
 	h, _ := num(m, "ImageHeight")
+	if o, _ := num(m, "Orientation"); o >= 5 { // stored rotated 90°
+		w, h = h, w
+	}
 	capture, _ := num(m, "ImageCaptureType")
 	if capture == 2 || strings.EqualFold(m.String("SpecialTypeID"), "portrait") {
 		out = append(out, "portrait")
 	}
-	if !screenshot && (m.String("ProjectionType") != "" || m.String("UsePanoramaViewer") == "True" || (w > 0 && h > 0 && (w/h >= 2.5 || h/w >= 2.5))) {
+	if !screenshot && (m.String("ProjectionType") != "" || m.String("UsePanoramaViewer") == "True" || (w > 0 && h > 0 && (w/h >= 2.3 || h/w >= 2.5))) {
 		out = append(out, "panorama")
 	}
 	return out
@@ -229,7 +232,7 @@ func (s *Service) classifyNext(ctx context.Context) bool {
 	if e != nil || currentVersion != version {
 		return true
 	}
-	tag, e := tx.Exec(ctx, `UPDATE media_classification SET categories=$3,state='ready',rule_version=2,error=NULL,lease_token=NULL WHERE photo_id=$1 AND lease_token=$2 AND content_version=$4`, id, token, classifyMedia(name, format, m), version)
+	tag, e := tx.Exec(ctx, `UPDATE media_classification SET categories=$3,state='ready',rule_version=3,error=NULL,lease_token=NULL WHERE photo_id=$1 AND lease_token=$2 AND content_version=$4`, id, token, classifyMedia(name, format, m), version)
 	if e == nil && tag.RowsAffected() > 0 {
 		_, e = tx.Exec(ctx, `INSERT INTO photo_media(photo_id,animated) VALUES($1,$2) ON CONFLICT(photo_id) DO UPDATE SET animated=excluded.animated`, id, animated)
 	}
