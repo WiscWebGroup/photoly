@@ -15,12 +15,20 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-func readBounded(r io.Reader) ([]byte, error) {
-	data, err := io.ReadAll(io.LimitReader(r, maxImageBytes+1))
+// Stored photos have no upload size limit; decodeRGB's pixel guard bounds decoding, so
+// this cap only stops a pathological file from being buffered whole.
+// ponytail: whole-file buffer, stream into the decoder if memory matters.
+const maxStoredImageBytes = 256 << 20
+
+// readBounded caps client uploads at the advertised maxImageBytes.
+func readBounded(r io.Reader) ([]byte, error) { return readLimit(r, maxImageBytes) }
+
+func readLimit(r io.Reader, limit int64) ([]byte, error) {
+	data, err := io.ReadAll(io.LimitReader(r, limit+1))
 	if err != nil {
 		return nil, err
 	}
-	if len(data) > maxImageBytes {
+	if int64(len(data)) > limit {
 		return nil, fail("image_too_large", 413)
 	}
 	if len(data) == 0 {
@@ -104,7 +112,7 @@ func snapshotPhoto(ctx context.Context, pool *pgxpool.Pool, root string, photoID
 		}
 		snap.Hash = hex.EncodeToString(hash.Sum(nil))
 	} else {
-		data, e := readBounded(f)
+		data, e := readLimit(f, maxStoredImageBytes)
 		if e != nil {
 			return nil, e
 		}
@@ -121,7 +129,7 @@ func snapshotPhoto(ctx context.Context, pool *pgxpool.Pool, root string, photoID
 		if e != nil {
 			return nil, fail("image_missing", 404)
 		}
-		snap.Data, err = readBounded(preview)
+		snap.Data, err = readLimit(preview, maxStoredImageBytes)
 		preview.Close()
 		if err != nil {
 			return nil, err
