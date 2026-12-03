@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { nextTick } from 'vue'
 import { http, delay } from 'msw'
 import { API, ok, server } from '@/test/server'
 import { button, mountWithApp, pageText } from '@/test/utils'
@@ -79,6 +80,10 @@ afterEach(() => vi.unstubAllGlobals())
 
 it('loads only visible pages of expanded months, pages by day, and recycles offscreen cards', async () => {
   mountWithApp(DatesPart)
+  await vi.waitFor(() => expect(button('June 2025, 102 photos')).toBeTruthy())
+  expect(button('June 2025, 102 photos').getAttribute('aria-expanded')).toBe('false')
+  expect(document.querySelector('[data-date-page="2025-06-01:0"]')).toBeNull()
+  button('June 2025, 102 photos').click()
   await vi.waitFor(() =>
     expect(document.querySelector('[data-date-page="2025-06-01:0"]')).toBeTruthy(),
   )
@@ -177,12 +182,17 @@ it('ignores stale responses when sort changes and cancels collapsed months', asy
     }),
   )
   mountWithApp(DatesPart)
+  await vi.waitFor(() => expect(button('June 2025, 102 photos')).toBeTruthy())
+  button('June 2025, 102 photos').click()
   await vi.waitFor(() =>
     expect(document.querySelector('[data-date-page="2025-06-01:0"]')).toBeTruthy(),
   )
   visibility('2025-06-01:0')
   await vi.waitFor(() => expect(requests).toHaveLength(1))
   button('Oldest').click()
+  await vi.waitFor(() => expect(router.currentRoute.value.query.order).toBe('oldest'))
+  await nextTick()
+  button('March 2020, 1 photo').click()
   await vi.waitFor(() =>
     expect(document.querySelector('[data-date-page="2020-03-01:0"]')).toBeTruthy(),
   )
@@ -212,6 +222,8 @@ it('shows empty library and retries failed day requests locally', async () => {
     }),
   )
   mountWithApp(DatesPart)
+  await vi.waitFor(() => expect(button('June 2025, 102 photos')).toBeTruthy())
+  button('June 2025, 102 photos').click()
   await vi.waitFor(() =>
     expect(document.querySelector('[data-date-page="2025-06-01:0"]')).toBeTruthy(),
   )

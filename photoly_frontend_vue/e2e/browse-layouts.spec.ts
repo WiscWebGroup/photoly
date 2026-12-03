@@ -167,6 +167,7 @@ test('Dates remeasures rows after sidebar and layout changes without losing sele
     }),
   })
   await page.goto('/home/DatesPart')
+  await page.getByRole('button', { name: /^June 2025,/ }).click()
   const first = page.locator('[data-photo-id="1"]')
   await expect(first).toBeVisible()
   await first.click({ button: 'right' })

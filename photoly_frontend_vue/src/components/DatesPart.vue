@@ -120,10 +120,7 @@ watch(summary, (value) => {
   previewRevision.value++
   if (fresh) {
     const first = years.value[0]?.months[0]
-    if (first) {
-      openMonths.value.add(first.key)
-      calendarAnchor.value = first.days[0]!.date
-    } else undatedOpen.value = value.undatedCount > 0
+    if (first) calendarAnchor.value = first.days[0]!.date
     fresh = false
   }
 })
