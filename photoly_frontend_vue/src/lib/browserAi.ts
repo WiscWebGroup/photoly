@@ -127,7 +127,7 @@ export function createProgressTracker(inCache: (file: string) => Promise<boolean
       source: download ? 'download' : checking ? 'checking' : 'device',
       loadedMB: loaded / 1e6,
       totalMB: total / 1e6,
-      percent: total ? Math.min(100, Math.round((loaded / total) * 100)) : 0,
+      percent: Math.round(total / 1e6) ? Math.min(100, Math.round((loaded / total) * 100)) : 0,
     }
   }
   return {
