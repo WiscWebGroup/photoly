@@ -108,6 +108,7 @@ describe('progress', () => {
   it('words the two cases as the design does', () => {
     expect(loadingCopy('download', 131, 318).headline).toBe('Downloading the search model')
     expect(loadingCopy('download', 131, 318).amount).toBe('131 of 318 MB')
+    expect(loadingCopy('download', 0.01, 0.02).amount).toBe('')
     expect(loadingCopy('device', 212, 283).headline).toBe('Loading the search model from this device')
     expect(loadingCopy('device', 1, 2, 'image').headline).toContain('image model')
   })

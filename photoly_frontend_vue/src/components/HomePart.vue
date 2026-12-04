@@ -866,7 +866,8 @@ watch(
                           loading="lazy"
                           :class="[
                             'size-full object-cover transition-transform duration-300 group-hover:scale-[1.03]',
-                            k === 0 && 'row-span-2',
+                            (k === 0 || covers.get(folder.nsId)!.ids.length < 3) && 'row-span-2',
+                            covers.get(folder.nsId)!.ids.length === 1 && 'col-span-2',
                           ]"
                         />
                       </span>

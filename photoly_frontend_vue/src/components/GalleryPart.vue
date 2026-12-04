@@ -465,7 +465,7 @@ onMounted(async () => {
                       loading="lazy"
                       :class="[
                         'size-full object-cover transition-transform duration-500 ease-(--ease-out-quart) group-hover:scale-[1.03]',
-                        k === 0 && 'row-span-2',
+                        (k === 0 || cardCovers.get(g.gaId)!.ids.length < 3) && 'row-span-2',
                         cardCovers.get(g.gaId)!.ids.length === 1 && 'col-span-2',
                       ]"
                     />

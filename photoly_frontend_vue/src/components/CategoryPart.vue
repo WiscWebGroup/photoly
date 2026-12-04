@@ -141,7 +141,8 @@ function visit(id?: string) {
             :content-version="cover.contentVersion"
             :class="[
               'size-full',
-              i === 0 && 'row-span-2',
+              // 1–2 covers fill the tile instead of leaving an empty cell
+              (i === 0 || (previews[item.id]?.length ?? 0) < 3) && 'row-span-2',
               previews[item.id]?.length === 1 && 'col-span-2',
             ]"
           />
