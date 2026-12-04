@@ -42,6 +42,7 @@ interface LocalItem extends PickedFile {
 }
 /** Photos too odd for createImageBitmap or not photos at all stay with the server. */
 const browserIndexable = (path: string) => /\.(jpe?g|png|webp|gif|bmp|ico|jfif)$/i.test(path)
+const awaitingIndex = (i: LocalItem) => i.index && ['pending', 'sending'].includes(i.state)
 export interface IndexingProgress {
   total: number
   done: number
@@ -311,9 +312,11 @@ export const useUploadsStore = defineStore('uploads', () => {
       await browserAi.refreshCapabilities(true)
       if (browserAi.imageInBrowser) {
         // A finished run starts over; counts only grow while photos are still being indexed.
-        if (!indexQueue.length && !indexRunning)
+        if (!indexQueue.length && !indexRunning && !local.value.some(awaitingIndex))
           indexing.value = { total: 0, done: 0, failed: 0, current: '' }
-        for (const job of eligible) job.index = browserIndexable(job.path)
+        // Count the whole selection up front so progress reads "1 of N", not "1 of 1".
+        for (const job of eligible)
+          if ((job.index = browserIndexable(job.path))) indexing.value.total++
       }
       const keys = new Set(eligible.map((i) => i.id))
       local.value = [...local.value.filter((i) => !keys.has(i.id)), ...eligible]
@@ -364,6 +367,8 @@ export const useUploadsStore = defineStore('uploads', () => {
       // Release potentially large File objects as soon as the server owns the bytes.
       local.value = local.value.filter((i) => i.id !== item.id)
     } catch (e) {
+      // The photo never reached the server, so it will not be indexed here either.
+      if (gen === generation && item.index) indexing.value.total--
       if (gen === generation && item.state !== 'cancelled') {
         item.state = 'failed'
         item.acknowledged = false
@@ -382,7 +387,6 @@ export const useUploadsStore = defineStore('uploads', () => {
   /** Embeds photos here, one at a time, after the server has their bytes (plan section 5). */
   function queueIndex(item: LocalItem, gen: number) {
     indexQueue.push({ id: item.id, batchId: item.batchId, path: item.path, file: item.file })
-    indexing.value.total++
     void runIndex(gen)
   }
   async function runIndex(gen: number) {
@@ -418,6 +422,8 @@ export const useUploadsStore = defineStore('uploads', () => {
     try {
       if (action === 'cancel')
         for (const item of local.value.filter((i) => i.batchId === batchId)) {
+          // Sending items drop out of the total when their aborted request fails.
+          if (item.index && item.state === 'pending') indexing.value.total--
           item.state = 'cancelled'
           controllers.get(item.id)?.abort()
         }
@@ -427,6 +433,7 @@ export const useUploadsStore = defineStore('uploads', () => {
           (await allItems(batchId)).filter((i) => i.state === 'pending').map((i) => i.id),
         )
         for (const item of local.value.filter((i) => i.batchId === batchId && pending.has(i.id))) {
+          if (item.index && item.state === 'failed') indexing.value.total++
           item.state = 'pending'
           item.sent = 0
           item.error = undefined
