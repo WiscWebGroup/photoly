@@ -20,9 +20,9 @@ Photoly是一款非常美丽的图床网页应用。随着人们对可靠的 自
 - Circular avatar crop preview with square 512 × 512 JPEG output
 - Create API to operate your photo using REST API
 
-## Screenshots
-![The Photoly welcome page: “Your photos, on your terms” beside a photo grid with a search-by-meaning demo](docs/screenshots/welcome.webp)
-
+## Demo
+![Photoly overview](docs/screenshots/overview.gif)
+![Photoly demo: opening a photo and its EXIF details, typing a search by meaning, spinning the map and browsing trip galleries](docs/screenshots/demo.gif)
 ## Specifications
 
 One Go binary (`photoly`) plus PostgreSQL 17 with pgvector 0.8.7. AI search uses SigLIP2 on ONNX Runtime, in the server or in the user's browser (the administrator chooses where each model runs).
