@@ -311,12 +311,13 @@ type PhotoExtra struct {
 }
 
 type PhotoMedium struct {
-	PhotoID    int64
-	Animated   bool
-	HasPreview bool
-	Live       bool
-	LiveStatus *string
-	LiveError  *string
+	PhotoID           int64
+	Animated          bool
+	HasPreview        bool
+	Live              bool
+	LiveStatus        *string
+	LiveError         *string
+	ContentIdentifier *string
 }
 
 type PhotoOcr struct {
