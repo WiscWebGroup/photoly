@@ -131,3 +131,55 @@ test('SMB shows indexing progress and refreshes only the current folder', async 
     .toEqual([{ nsId: 9, force: false }])
   await expect(page.getByText('Scan queued', { exact: false }).first()).toBeVisible()
 })
+
+test('published photos appear while the source is still processing', async ({ page }) => {
+  await signIn(page)
+  let revision = 1
+  let published = false
+  const root = { nsId: 1, nsName: 'Library', sourceId: 1, sourceType: 'local' }
+  const calls = await mockApi(page, {
+    '/namespace/getRoot': ok(root),
+    '/namespace/trace': ok([root]),
+    '/namespace/getChildren': ok([]),
+    '/photo/getByNamespace': () =>
+      ok(
+        published
+          ? [
+              {
+                photoId: 701,
+                photoName: 'First indexed photo',
+                format: 'jpg',
+                nsId: 1,
+                sourceId: 1,
+                photoUuid: 'progressive-photo',
+              },
+            ]
+          : [],
+      ),
+    '/user/storage/sources': () =>
+      ok([
+        {
+          sourceId: 1,
+          sourceType: 'local',
+          enabled: true,
+          revision,
+          scanStatus: 'scanning',
+          scanPhase: 'processing',
+          scanCompleted: published ? 1 : 0,
+          scanTotal: 24000,
+        },
+      ]),
+  })
+  await page.goto('/home/HomePart')
+  await expect
+    .poll(() => calls.filter((c) => c.path === '/photo/getByNamespace').length)
+    .toBeGreaterThan(0)
+  await expect
+    .poll(() => calls.filter((c) => c.path === '/user/storage/sources').length)
+    .toBeGreaterThan(0)
+  await expect(page.getByRole('heading', { name: 'Nothing Here' })).toBeVisible()
+  published = true
+  revision++
+  await expect(page.locator('[data-photo-id="701"]')).toBeVisible({ timeout: 10000 })
+  await expect(page.locator('[data-photo-id="701"] img')).toBeVisible()
+})

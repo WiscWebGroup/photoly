@@ -65,3 +65,61 @@ it('shares polling between consumers and defers each list independently', async 
   a.unmount()
   b.unmount()
 })
+
+it('refreshes published batches before scanning completes and catches up after selection', async () => {
+  vi.useFakeTimers()
+  vi.spyOn(document, 'hidden', 'get').mockReturnValue(false)
+  let revision = 1
+  let selecting = false
+  vi.mocked(call).mockImplementation(async () => [
+    { sourceId: 1, revision, enabled: true, scanStatus: 'scanning', scanPhase: 'processing' },
+  ])
+  const refresh = vi.fn()
+  const wrapper = mount(
+    defineComponent({
+      setup() {
+        useStorageRevision(refresh, () => selecting)
+        return () => null
+      },
+    }),
+  )
+  await flushPromises()
+  revision++
+  await vi.advanceTimersByTimeAsync(2000)
+  expect(refresh).toHaveBeenCalledTimes(1)
+  selecting = true
+  revision++
+  await vi.advanceTimersByTimeAsync(2000)
+  expect(refresh).toHaveBeenCalledTimes(1)
+  selecting = false
+  await vi.advanceTimersByTimeAsync(2000)
+  expect(refresh).toHaveBeenCalledTimes(2)
+  wrapper.unmount()
+})
+
+it('does not lose a batch published during the initial busy folder load', async () => {
+  vi.useFakeTimers()
+  vi.spyOn(document, 'hidden', 'get').mockReturnValue(false)
+  let revision = 1
+  let busy = true
+  vi.mocked(call).mockImplementation(async () => [
+    { sourceId: 1, revision, enabled: true, scanStatus: 'scanning' },
+  ])
+  const refresh = vi.fn()
+  const wrapper = mount(
+    defineComponent({
+      setup() {
+        useStorageRevision(refresh, () => busy)
+        return () => null
+      },
+    }),
+  )
+  await flushPromises()
+  revision++
+  await vi.advanceTimersByTimeAsync(2000)
+  expect(refresh).not.toHaveBeenCalled()
+  busy = false
+  await vi.advanceTimersByTimeAsync(2000)
+  expect(refresh).toHaveBeenCalledTimes(1)
+  wrapper.unmount()
+})
