@@ -6,15 +6,20 @@ const still = () => !!window.matchMedia?.('(prefers-reduced-motion: reduce)').ma
 const running = new WeakMap<Element, AnimationPlaybackControls>()
 
 function slide(el: Element, opening: boolean, done: () => void) {
-  running.get(el)?.stop()
-  if (still()) return done()
   const box = el as HTMLElement
+  const prev = running.get(el)
+  const now = box.offsetHeight // read before stop: a reversed slide continues from here
+  prev?.stop()
+  running.delete(el)
+  if (still()) return done()
   const full = box.scrollHeight
+  const start = prev ? now : opening ? 0 : full
   box.style.overflow = 'hidden'
-  const run = animate(box, { height: opening ? [0, full] : [full, 0] }, { duration: 0.3, ease })
+  const run = animate(box, { height: [start, opening ? full : 0] }, { duration: 0.3, ease })
   running.set(el, run)
   void run.finished.then(() => {
     if (running.get(el) !== run) return // superseded by a quicker toggle
+    running.delete(el)
     box.style.removeProperty('height')
     box.style.removeProperty('overflow')
     done()
