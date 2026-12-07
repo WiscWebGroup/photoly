@@ -19,7 +19,7 @@ See the frontend README in the repository.
 
 ### Server
 
-Use the Go toolchain declared by `photoly_server/go.mod` (currently Go 1.26.10). Older local Devbox entries do not override the module requirement.
+Use the Go toolchain declared by `photoly_server/go.mod`. Older local Devbox entries do not override the module requirement.
 
 `go test ./...` needs:
 
