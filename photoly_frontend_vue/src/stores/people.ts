@@ -68,7 +68,6 @@ export interface PeopleView {
 export const peopleLabel = (reason: string) =>
   ({
     ai_disabled: 'AI is disabled by the administrator.',
-    people_disabled: 'People is disabled by the administrator.',
     ai_permission_required: 'AI access is required.',
     user_disabled: 'Enable People to organize faces in your library.',
     paused: 'Processing paused.',

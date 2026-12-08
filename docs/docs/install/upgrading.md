@@ -16,6 +16,7 @@ A database from the earlier Python release must be at Alembic `0008_upload_activ
 
 ## Release notes
 
+- AI permissions are now per account and per feature, and users have their own AI search switch (migrations `00023` and `00024`). An upgrade does not turn AI on: [Who can use AI](../administration/ai-management.md#who-can-use-ai).
 - Text recognition image and migration: [Extract Text operations](../administration/extract-text.md).
 - Media tasks and migration `0007_media_tools`: [Media tools operations](../administration/media-tools.md).
 - Smart Organization migration: [Smart Organization operations](../administration/smart-organization.md).

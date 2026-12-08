@@ -26,14 +26,10 @@ Never run `docker compose down -v` on a production deployment. It deletes the da
 
 The frontend uses a same-origin `/api` proxy. Browser API requests follow the address in the address bar. Share links copied in the web app follow its API address, including the current host and `/api` prefix. Legacy API clients that omit `shareBase` use `PUBLIC_BASE_URL`. A recipient must be able to reach that address.
 
-## Enable AI
+## AI
 
-AI is off by default. To turn it on:
+A new install starts with AI on, and AI search works for every account. By default each user's browser runs the models, so the browser downloads a model the first time it needs one. The server downloads a model only when you or a user choose server processing. To turn AI off, open **AI Management** and select **Pause AI**.
 
-1. Open **AI Management**.
-2. Enable AI.
-3. For each model, choose server, browser or user choice.
-4. Grant user access.
-5. Activate a search profile.
+An upgrade does not turn AI on.
 
 For details, see [AI management](../administration/ai-management.md).

@@ -205,7 +205,7 @@ test('merge selection survives switching between People and To organize', async 
 })
 
 test('disabled People hides entry and does not request people or jobs', async ({ page }) => {
-  const disabled = { ...pref, available: false, visible: false, reason: 'people_disabled' }
+  const disabled = { ...pref, available: false, visible: false, reason: 'ai_disabled' }
   const calls = await mockApi(page, {
     ...routes(),
     '/ai/people/settings': ok({ preference: disabled, model: {} }),

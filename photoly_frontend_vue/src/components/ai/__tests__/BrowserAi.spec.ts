@@ -80,7 +80,7 @@ function card(
 describe('Admin · Where AI runs', () => {
   it('places People alongside the other execution policies and keeps browser selection independent', async () => {
     const stat = status()
-    stat.settings = { enabled: true, people_enabled: true } as AiSettings
+    stat.settings = { enabled: true } as AiSettings
     const { w, load } = card(undefined, undefined, stat)
     expect(radios('inf-people').map((r) => r.textContent!.trim())).toEqual([
       'Server',
@@ -98,7 +98,7 @@ describe('Admin · Where AI runs', () => {
   })
   it('unloads People from the common worker panel', async () => {
     const stat = status(2, { running: true, models: { people: { loaded: true } } })
-    stat.settings = { enabled: true, people_enabled: true } as AiSettings
+    stat.settings = { enabled: true } as AiSettings
     const { unload } = card(undefined, undefined, stat)
     button('Unload People models').click()
     await flushPromises()

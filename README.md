@@ -42,7 +42,7 @@ For access from another machine, open `http://<server-address>:5200`. The fronte
 
 ### AI
 
-AI starts disabled. In **AI Management**, enable it, choose per model whether it runs on the server, in browsers, or by user choice, grant user access and activate a search profile. See [AI operations](docs/docs/administration/ai-management.md).
+A new install starts with AI on and AI search working for every account; an upgrade does not turn it on. In **AI Management** you can pause AI or choose per model whether it runs on the server, in browsers, or by user choice. In **User Management**, **AI Features** sets what each account may use. See [AI operations](docs/docs/administration/ai-management.md).
 
 ### Upgrading an existing PostgreSQL deployment
 

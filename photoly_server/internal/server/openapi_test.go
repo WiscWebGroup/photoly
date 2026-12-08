@@ -122,6 +122,10 @@ func TestOpenAPIResponses(t *testing.T) {
 	if w := f.request("GET", "/models/invalid/model/unknown.json", "", nil); w.Code != 404 {
 		t.Fatalf("unknown model file: %d", w.Code)
 	}
+	// A freshly migrated database has AI on; the refusals below need it paused.
+	if _, err := f.a.Pool.Exec(f.ctx, `UPDATE ai_control_state SET desired=desired||'{"enabled":false}' WHERE name='global'`); err != nil {
+		t.Fatal(err)
+	}
 	capture("GET", "/ai/capabilities", "/ai/capabilities", "", 200)
 	capture("PUT", "/ai/preference", "/ai/preference", `{}`, 400)
 	capture("PUT", "/ai/preference", "/ai/preference", `{"image":"browser"}`, 200)

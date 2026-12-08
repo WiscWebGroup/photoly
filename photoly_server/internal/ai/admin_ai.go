@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -285,10 +286,36 @@ func (a *Admin) CreateProfile(ctx context.Context, provider any) (map[string]any
 	return out, err
 }
 
-func (a *Admin) SetUser(ctx context.Context, userID int64, enabled any) (map[string]any, error) {
-	on, ok := enabled.(bool)
+// aiFeatures are what an admin can allow per account; the "user".ai_denied CHECK lists the same.
+var aiFeatures = []string{"search", "people", "devices", "trips"}
+
+func featureStates(enabled bool, denied []string) map[string]bool {
+	out := map[string]bool{}
+	for _, k := range aiFeatures {
+		out[k] = enabled && !slices.Contains(denied, k)
+	}
+	return out
+}
+
+// SetUser takes a bool (everything on or off) or one bool per AI feature.
+func (a *Admin) SetUser(ctx context.Context, userID int64, access any) (map[string]any, error) {
+	denied := []string{}
+	on, ok := access.(bool)
 	if !ok {
-		return nil, fail("invalid_enabled")
+		features, _ := access.(map[string]any)
+		if len(features) != len(aiFeatures) {
+			return nil, fail("invalid_enabled")
+		}
+		for _, k := range aiFeatures {
+			allowed, ok := features[k].(bool)
+			if !ok {
+				return nil, fail("invalid_enabled")
+			}
+			if !allowed {
+				denied = append(denied, k)
+			}
+		}
+		on = len(denied) < len(aiFeatures)
 	}
 	err := a.tx(ctx, func(tx pgx.Tx) error {
 		var id int64
@@ -297,7 +324,17 @@ func (a *Admin) SetUser(ctx context.Context, userID int64, enabled any) (map[str
 		} else if err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, `UPDATE "user" SET ai_search_enabled=$2 WHERE user_id=$1`, userID, on); err != nil {
+		if _, err := tx.Exec(ctx, `UPDATE "user" SET ai_search_enabled=$2, ai_denied=$3 WHERE user_id=$1`, userID, on, denied); err != nil {
+			return err
+		}
+		// A denied camera/trip feature also drops the user's own opt-in, as if they turned it off.
+		if _, err := tx.Exec(ctx, `UPDATE smart_preference SET
+				devices_enabled=devices_enabled AND NOT 'devices'=ANY($2::text[]),
+				trips_enabled=trips_enabled AND NOT 'trips'=ANY($2::text[]),
+				enabled=(devices_enabled AND NOT 'devices'=ANY($2::text[])) OR (trips_enabled AND NOT 'trips'=ANY($2::text[])),
+				devices_dirty=devices_dirty OR (devices_enabled AND 'devices'=ANY($2::text[])),
+				revision=revision+1
+			WHERE user_id=$1 AND ((devices_enabled AND 'devices'=ANY($2::text[])) OR (trips_enabled AND 'trips'=ANY($2::text[])))`, userID, denied); err != nil {
 			return err
 		}
 		if !on {
@@ -306,12 +343,14 @@ func (a *Admin) SetUser(ctx context.Context, userID int64, enabled any) (map[str
 			if err != nil {
 				return err
 			}
+		}
+		if !on || slices.Contains(denied, "people") {
 			// People resumes after permission is restored; invalidate live tokens
 			// without permanently cancelling its durable work or consuming a retry.
-			if _, err = tx.Exec(ctx, `UPDATE ai_job SET status='queued',attempts=GREATEST(attempts-1,0),lease_token=NULL,lease_expires_at=NULL,reserved_bytes=0,next_run_at=now() WHERE kind='people' AND payload->>'user_id'=$1 AND status='running'`, fmt.Sprint(userID)); err != nil {
+			if _, err := tx.Exec(ctx, `UPDATE ai_job SET status='queued',attempts=GREATEST(attempts-1,0),lease_token=NULL,lease_expires_at=NULL,reserved_bytes=0,next_run_at=now() WHERE kind='people' AND payload->>'user_id'=$1 AND status='running'`, fmt.Sprint(userID)); err != nil {
 				return err
 			}
-			_, err = tx.Exec(ctx, `UPDATE people_media SET status='pending' WHERE user_id=$1 AND status='processing'`, userID)
+			_, err := tx.Exec(ctx, `UPDATE people_media SET status='pending' WHERE user_id=$1 AND status='processing'`, userID)
 			return err
 		}
 		return nil
@@ -320,7 +359,7 @@ func (a *Admin) SetUser(ctx context.Context, userID int64, enabled any) (map[str
 		return nil, err
 	}
 	// Reconciliation pages eligible users, so enabling never enqueues an unbounded library here.
-	return map[string]any{"userId": userID, "enabled": on}, nil
+	return map[string]any{"userId": userID, "enabled": on, "features": featureStates(on, denied)}, nil
 }
 
 func (a *Admin) UserStates(ctx context.Context, ids []int64) ([]map[string]any, error) {
@@ -332,7 +371,7 @@ func (a *Admin) UserStates(ctx context.Context, ids []int64) ([]map[string]any, 
 			return nil, fail("invalid_user_ids")
 		}
 	}
-	rows, err := a.pool.Query(ctx, `SELECT user_id, ai_search_enabled FROM "user" WHERE user_id = ANY($1)`, ids)
+	rows, err := a.pool.Query(ctx, `SELECT user_id, ai_search_enabled, ai_denied FROM "user" WHERE user_id = ANY($1)`, ids)
 	if err != nil {
 		return nil, err
 	}
@@ -341,10 +380,11 @@ func (a *Admin) UserStates(ctx context.Context, ids []int64) ([]map[string]any, 
 	for rows.Next() {
 		var id int64
 		var on bool
-		if err := rows.Scan(&id, &on); err != nil {
+		var denied []string
+		if err := rows.Scan(&id, &on, &denied); err != nil {
 			return nil, err
 		}
-		out = append(out, map[string]any{"userId": id, "enabled": on})
+		out = append(out, map[string]any{"userId": id, "enabled": on, "features": featureStates(on, denied)})
 	}
 	return out, rows.Err()
 }
@@ -353,6 +393,21 @@ func canonical(v any) string {
 	raw, _ := json.Marshal(v) // maps marshal with sorted keys
 	sum := sha256.Sum256(raw)
 	return hex.EncodeToString(sum[:])
+}
+
+// EnableOnFreshInstall is the admin's "Enable AI" click, made for them on a new install.
+// The server loads no model until a user asks for server processing.
+func EnableOnFreshInstall(ctx context.Context, pool *pgxpool.Pool) error {
+	var admin int64
+	if err := pool.QueryRow(ctx, `SELECT user_id FROM "user" WHERE role='admin' LIMIT 1`).Scan(&admin); err != nil {
+		return err
+	}
+	row, err := control(ctx, pool, "global", false)
+	if err != nil {
+		return err
+	}
+	_, err = (&Admin{pool: pool}).Operation(ctx, admin, map[string]any{"command": "ai.enable", "generation": row.Generation}, "fresh-install")
+	return err
 }
 
 func (a *Admin) Operation(ctx context.Context, userID int64, data map[string]any, key string) (map[string]any, error) {
@@ -648,7 +703,8 @@ func (a *Admin) service(ctx context.Context, name string, now time.Time) (map[st
 	}
 	fresh := row.Heartbeat != nil && now.Sub(*row.Heartbeat) < 60*time.Second
 	observed := map[string]any{"state": "offline"}
-	if fresh {
+	// A leased service has a heartbeat before it first publishes a state.
+	if fresh && row.Observed["state"] != nil {
 		observed = row.Observed
 	}
 	state, _ := observed["state"].(string)

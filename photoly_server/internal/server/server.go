@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/WiscWebGroup/photoly/photoly_server/internal/ai"
 	"github.com/WiscWebGroup/photoly/photoly_server/internal/app"
 	"github.com/WiscWebGroup/photoly/photoly_server/internal/db"
 	"github.com/WiscWebGroup/photoly/photoly_server/internal/httpx"
@@ -19,6 +20,7 @@ import (
 	"github.com/WiscWebGroup/photoly/photoly_server/internal/storage"
 	"github.com/WiscWebGroup/photoly/photoly_server/internal/user/legacy"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 type ctxKey struct{}
@@ -41,7 +43,19 @@ func Migrate(ctx context.Context, cfg app.Config, migrationURL string) error {
 		return err
 	}
 	defer conn.Close(ctx)
-	return migrations.Seed(ctx, conn, cfg)
+	var fresh bool
+	if err := conn.QueryRow(ctx, `SELECT NOT EXISTS (SELECT 1 FROM "user")`).Scan(&fresh); err != nil {
+		return err
+	}
+	if err := migrations.Seed(ctx, conn, cfg); err != nil || !fresh {
+		return err
+	}
+	pool, err := pgxpool.New(ctx, migrationURL)
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+	return ai.EnableOnFreshInstall(ctx, pool)
 }
 
 // New builds the App and the root handler. openapi is served at /openapi.json.

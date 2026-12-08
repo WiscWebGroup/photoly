@@ -7,6 +7,7 @@ import type { StorageGroup } from '@/lib/storageGroups'
 import { uploadCall } from '@/stores/uploads'
 import { storageLabel } from '@/composables/useStorageUsage'
 import PageHeader from '@/components/PageHeader.vue'
+import InfoTip from '@/components/InfoTip.vue'
 import { toast } from 'vue-sonner'
 import AdminLayout from '@/components/AdminLayout.vue'
 import {
@@ -40,7 +41,6 @@ import { assertAdmin, useAdminGuard } from '@/composables/useAdminGuard'
 import { call } from '@/lib/http'
 import { cn } from '@/lib/utils'
 import { aiCall, aiMessage } from '@/lib/ai'
-import { Switch } from '@/components/ui/switch'
 
 interface User {
   userId: number
@@ -116,21 +116,34 @@ async function saveStorage() {
 }
 
 const users = ref<User[]>([])
-const aiStates = ref<Record<number, boolean>>({})
+const aiFeatures = [
+  { key: 'search', label: 'AI search and similar photos' },
+  { key: 'people', label: 'People' },
+  { key: 'devices', label: 'Camera and lens tags' },
+  { key: 'trips', label: 'Trip galleries' },
+] as const
+type AiAccess = Record<(typeof aiFeatures)[number]['key'], boolean>
+type AiUser = { userId: number; features: AiAccess }
+const aiStates = ref<Record<number, AiAccess>>({})
+const aiUser = ref<User | null>(null)
+const aiSummary = (access: AiAccess) => {
+  const on = aiFeatures.filter((f) => access[f.key]).length
+  return on === aiFeatures.length ? 'All on' : on ? `${on} of ${aiFeatures.length} on` : 'Off'
+}
 const aiSaving = ref<Record<number, boolean>>({})
 const aiError = ref('')
 let loadSequence = 0
-async function changeAi(userId: number, enabled: boolean) {
+async function changeAi(userId: number, features: AiAccess) {
   if (aiSaving.value[userId]) return
   aiSaving.value[userId] = true
   aiError.value = ''
   try {
-    const result = await aiCall<{ userId: number; enabled: boolean }>({
+    const result = await aiCall<AiUser>({
       method: 'patch',
       url: `/admin/users/${userId}/ai`,
-      data: { enabled },
+      data: { features },
     })
-    aiStates.value[userId] = result.enabled
+    aiStates.value[userId] = result.features
   } catch (e) {
     aiError.value = aiMessage(e)
   } finally {
@@ -201,12 +214,12 @@ async function load() {
   aiError.value = ''
   try {
     if (data.users.length) {
-      const states = await aiCall<{ userId: number; enabled: boolean }[]>({
+      const states = await aiCall<AiUser[]>({
         url: '/admin/ai/users',
         params: { ids: data.users.map((u) => u.userId).join(',') },
       })
       if (sequence === loadSequence)
-        aiStates.value = Object.fromEntries(states.map((u) => [u.userId, u.enabled]))
+        aiStates.value = Object.fromEntries(states.map((u) => [u.userId, u.features]))
     }
   } catch (e) {
     if (sequence === loadSequence) aiError.value = aiMessage(e)
@@ -369,11 +382,8 @@ onMounted(() =>
       </form>
 
       <p class="text-muted-foreground -mt-2 text-sm">
-        Turning on AI search indexes that person's photos in the background; turning it off stops
-        new work and keeps what's stored. Defaults for new accounts live in
-        <router-link class="text-primary font-medium hover:underline" to="/thepersonincharge/ai"
-          >AI</router-link
-        >.
+        Allowing AI Features indexes that person's photos in the background; turning them all off
+        stops new work and keeps what's stored. New accounts start with everything allowed.
       </p>
       <p
         v-if="aiError"
@@ -393,7 +403,14 @@ onMounted(() =>
                 <th scope="col" class="border-b px-4 py-3 font-medium">User</th>
                 <th scope="col" class="border-b px-4 py-3 font-medium">Role</th>
                 <th scope="col" class="border-b px-4 py-3 font-medium">Storage / Group</th>
-                <th scope="col" class="border-b px-4 py-3 font-medium">AI search</th>
+                <th scope="col" class="border-b px-4 py-3 font-medium">
+                  <span class="flex items-center gap-1.5"
+                    >AI Features<InfoTip label="AI Features">
+                      Which AI features this account may use. All are allowed by default. The user can
+                      turn each allowed one on or off: AI search starts on, the others start off.
+                    </InfoTip></span
+                  >
+                </th>
                 <th scope="col" class="border-b px-4 py-3 text-right font-medium">Media</th>
                 <th scope="col" class="border-b px-4 py-3 font-medium">Joined</th>
                 <th scope="col" class="border-b px-4 py-3"><span class="sr-only">Actions</span></th>
@@ -460,18 +477,14 @@ onMounted(() =>
                   </button>
                 </td>
                 <td class="px-4 py-2.5">
-                  <span class="flex items-center gap-2">
-                    <Switch
-                      :aria-label="`AI search for user ${u.userId}`"
-                      :model-value="aiStates[u.userId] ?? false"
-                      :disabled="aiStates[u.userId] === undefined || aiSaving[u.userId]"
-                      @update:model-value="(enabled) => changeAi(u.userId, enabled)"
-                    /><span
-                      v-if="aiStates[u.userId] === undefined"
-                      class="text-muted-foreground text-xs"
-                      >Unknown</span
-                    >
-                  </span>
+                  <Button
+                    v-if="aiStates[u.userId]"
+                    variant="outline"
+                    size="sm"
+                    :aria-label="`AI Features for user ${u.userId}`"
+                    @click="((aiError = ''), (aiUser = u))"
+                    >{{ aiSummary(aiStates[u.userId]!) }}</Button
+                  ><span v-else class="text-muted-foreground text-xs">Unknown</span>
                 </td>
                 <td class="px-4 py-2.5 text-right tabular-nums">
                   {{ u.mediaCount.toLocaleString() }}
@@ -554,6 +567,37 @@ onMounted(() =>
         ></DialogContent
       ></Dialog
     >
+    <Dialog :open="!!aiUser" @update:open="aiUser = null">
+      <DialogContent class="sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle>AI Features for {{ aiUser?.userName }}</DialogTitle>
+          <DialogDescription
+            >Unchecked features are blocked for this account. Changes save at
+            once.</DialogDescription
+          >
+        </DialogHeader>
+        <template v-if="aiUser && aiStates[aiUser.userId]">
+          <label v-for="f in aiFeatures" :key="f.key" class="flex items-center gap-2 text-sm">
+            <input
+              type="checkbox"
+              class="accent-primary size-4"
+              :checked="aiStates[aiUser.userId]![f.key]"
+              :disabled="aiSaving[aiUser.userId]"
+              @click.prevent="
+                changeAi(aiUser.userId, {
+                  ...aiStates[aiUser.userId]!,
+                  [f.key]: !aiStates[aiUser.userId]![f.key],
+                })
+              "
+            />{{ f.label }}
+          </label>
+        </template>
+        <p v-if="aiError" role="alert" class="text-destructive text-sm">{{ aiError }}</p>
+        <DialogFooter>
+          <Button variant="outline" @click="aiUser = null">Done</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
     <Dialog :open="!!passwordUser" @update:open="passwordUser = null">
       <DialogContent class="sm:max-w-md">
         <DialogHeader>

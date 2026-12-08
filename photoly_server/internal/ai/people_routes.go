@@ -224,7 +224,7 @@ func (p *People) register(a *app.App) {
 	})
 	a.Mux.HandleFunc("GET /models/people/{fingerprint}/{file}", func(w http.ResponseWriter, r *http.Request) {
 		cfg, e := loadSettings(r.Context(), p.pool)
-		if e != nil || !cfg.Bool("enabled") || !cfg.Bool("people_enabled") {
+		if e != nil || !cfg.Bool("enabled") {
 			http.Error(w, "People is disabled", 403)
 			return
 		}

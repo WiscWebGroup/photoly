@@ -220,6 +220,13 @@ func Register(a *app.App) {
 		if err != nil {
 			return nil, err
 		}
+		// {"search": bool} is the user's own AI search switch; it is sent on its own.
+		if on, ok := d["search"].(bool); ok && len(d) == 1 {
+			if _, err := a.Pool.Exec(r.Context(), `UPDATE "user" SET ai_search_off=$2 WHERE user_id=$1`, u.ID, !on); err != nil {
+				return nil, err
+			}
+			return userPlacement(r.Context(), a.Pool, u.ID, cfg)
+		}
 		for k, v := range d {
 			s, _ := v.(string)
 			if (k != "image" && k != "text") || (s != "server" && s != "browser") {
@@ -295,7 +302,11 @@ func Register(a *app.App) {
 		if err != nil {
 			return nil, err
 		}
-		return admin.SetUser(r.Context(), id, d["enabled"])
+		access := d["enabled"]
+		if features, ok := d["features"]; ok {
+			access = features
+		}
+		return admin.SetUser(r.Context(), id, access)
 	})
 	adm("GET /admin/ai/users", func(r *http.Request, u app.User) (any, error) {
 		var ids []int64

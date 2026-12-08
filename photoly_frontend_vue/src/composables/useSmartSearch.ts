@@ -74,7 +74,13 @@ export function useSmartSearch() {
             timeout: 8000,
           })
           if (!current()) return
-          if (!caps.ready || !caps.enabled || !caps.globalEnabled) {
+          if (
+            !caps.ready ||
+            !caps.enabled ||
+            caps.searchAllowed === false ||
+            caps.searchOn === false ||
+            !caps.globalEnabled
+          ) {
             semanticNotice.value =
               'Semantic search is unavailable. Showing name, tag and gallery matches.'
             return

@@ -6,6 +6,7 @@ package ai
 import (
 	"context"
 	"errors"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -67,7 +68,7 @@ func eligibility(ctx context.Context, q Q, uid int64, scheduling bool) (string, 
 		return "", err
 	}
 	var enabled bool
-	err = q.QueryRow(ctx, `SELECT ai_search_enabled FROM "user" WHERE user_id=$1`, uid).Scan(&enabled)
+	err = q.QueryRow(ctx, `SELECT ai_search_enabled AND NOT ai_denied @> ARRAY['devices','trips'] FROM "user" WHERE user_id=$1`, uid).Scan(&enabled)
 	userOK := err == nil && enabled
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return "", err
@@ -80,8 +81,6 @@ func eligibility(ctx context.Context, q Q, uid int64, scheduling bool) (string, 
 	switch {
 	case !cfg.Bool("enabled"):
 		return "ai_disabled", nil
-	case !cfg.Bool("smart_tag_enabled"):
-		return "smart_tag_disabled", nil
 	case !userOK:
 		return "ai_permission_required", nil
 	case !prefOn:
@@ -124,13 +123,15 @@ func (s *Smart) settings(ctx context.Context, q Q, uid int64) (map[string]any, e
 	if err != nil {
 		return nil, err
 	}
-	var userOn bool
-	_ = q.QueryRow(ctx, `SELECT ai_search_enabled FROM "user" WHERE user_id=$1`, uid).Scan(&userOn)
+	var devicesAllowed, tripsAllowed bool
+	_ = q.QueryRow(ctx, `SELECT ai_search_enabled AND NOT 'devices'=ANY(ai_denied), ai_search_enabled AND NOT 'trips'=ANY(ai_denied)
+		FROM "user" WHERE user_id=$1`, uid).Scan(&devicesAllowed, &tripsAllowed)
 	reason, err := eligibility(ctx, q, uid, false)
 	if err != nil {
 		return nil, err
 	}
-	return map[string]any{"enabled": on, "devices": devices, "trips": trips, "available": cfg.Bool("enabled") && cfg.Bool("smart_tag_enabled") && userOn,
+	return map[string]any{"enabled": on, "devices": devices, "trips": trips, "available": cfg.Bool("enabled") && (devicesAllowed || tripsAllowed),
+		"devicesAllowed": devicesAllowed, "tripsAllowed": tripsAllowed,
 		"reason": nilIfEmpty(reason), "intervalSeconds": 60}, nil
 }
 
@@ -171,6 +172,13 @@ func (s *Smart) PatchSettings(ctx context.Context, uid int64, data map[string]an
 	pref, err := preference(ctx, tx, uid)
 	if err != nil {
 		return nil, err
+	}
+	var denied []string
+	if err := tx.QueryRow(ctx, `SELECT ai_denied FROM "user" WHERE user_id=$1`, uid).Scan(&denied); err != nil {
+		return nil, err
+	}
+	if (devices != nil && *devices && slices.Contains(denied, "devices")) || (trips != nil && *trips && slices.Contains(denied, "trips")) {
+		return nil, fail("ai_permission_required", 403)
 	}
 	d, t := pref.Devices, pref.Trips
 	if devices != nil {
@@ -278,8 +286,6 @@ func (s *Smart) status(ctx context.Context, uid *int64) (map[string]any, error) 
 	switch {
 	case !cfg.Bool("enabled"):
 		out["reason"] = "ai_disabled"
-	case !cfg.Bool("smart_tag_enabled"):
-		out["reason"] = "smart_tag_disabled"
 	case cfg.Bool("maintenance"):
 		out["reason"] = "maintenance"
 	case cfg.Str("scheduler") != "running":
