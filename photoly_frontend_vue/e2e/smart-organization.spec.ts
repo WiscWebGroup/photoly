@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test'
 import { mockApi, ok, openDetails, photo, signIn } from './mockApi'
-import { settingsFixture, statusFixture, adminCapabilitiesFixture } from '../src/test/aiFixtures'
+import { statusFixture, adminCapabilitiesFixture } from '../src/test/aiFixtures'
 
 const camera = {
   id: 1,
@@ -132,44 +132,19 @@ test('smart tags, gallery details and viewer selectors have consistent badges', 
   ).toBe(true)
 })
 
-test('administrator enables Smart Organization and sees progress and pause reasons', async ({
-  page,
-}) => {
-  let settings = { ...settingsFixture, smart_tag_enabled: false }
-  const calls = await mockApi(page, {
+test('administrator sees Smart Organization progress and pause reasons', async ({ page }) => {
+  await mockApi(page, {
     '/admin/auth': ok(true),
     '/admin/ai/capabilities': ok(adminCapabilitiesFixture),
     '/admin/ai/profiles': ok({ registry: [], profiles: [] }),
-    '/admin/ai/settings': (call) => {
-      if (call.method === 'PATCH')
-        settings = {
-          ...settings,
-          ...(call.body as { settings: object }).settings,
-          generation: settings.generation + 1,
-        }
-      return ok(settings)
-    },
-    '/admin/ai/status': () =>
-      ok({
-        ...statusFixture,
-        settings,
-        smartTag: { processed: 30, total: 50, failed: 2, reason: 'maintenance' },
-      }),
+    '/admin/ai/status': ok({
+      ...statusFixture,
+      smartTag: { processed: 30, total: 50, failed: 2, reason: 'maintenance' },
+    }),
   })
   await page.goto('/thepersonincharge/ai')
-  await page.getByLabel('Smart Organization', { exact: true }).check()
   await expect(page.getByLabel('Smart Organization progress')).toContainText('30 / 50')
   await expect(page.getByLabel('Smart Organization progress')).toContainText(
     'Paused for maintenance',
   )
-  await expect
-    .poll(() =>
-      calls.some(
-        (c) =>
-          c.method === 'PATCH' &&
-          (c.body as { settings?: { smart_tag_enabled?: boolean } })?.settings
-            ?.smart_tag_enabled === true,
-      ),
-    )
-    .toBe(true)
 })

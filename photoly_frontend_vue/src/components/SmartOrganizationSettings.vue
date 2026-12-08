@@ -20,6 +20,8 @@ const settings = ref<{
   devices: boolean
   trips: boolean
   available: boolean
+  devicesAllowed?: boolean
+  tripsAllowed?: boolean
   reason: string | null
 } | null>(null)
 const status = ref<SmartStatus | null>(null)
@@ -142,7 +144,12 @@ onBeforeUnmount(() => {
           class="accent-primary size-4"
           :aria-label="`Enable ${f.label}`"
           :checked="isOn(f.key)"
-          :disabled="busy || !settings || (!settings.available && !settings[f.key])"
+          :disabled="
+            busy ||
+            !settings ||
+            settings[`${f.key}Allowed`] === false ||
+            (!settings.available && !settings[f.key])
+          "
           @change="change('toggle', undefined, f.key)"
         />{{ f.label }}
       </label>

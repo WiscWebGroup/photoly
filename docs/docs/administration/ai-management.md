@@ -3,7 +3,22 @@ title: AI management
 sidebar_position: 1
 ---
 
-Photoly runs SigLIP2 (image and text) on ONNX Runtime. It runs either in the server's `ai-worker` child process or in the user's browser. Photoly downloads nothing until you enable AI.
+Photoly runs SigLIP2 (image and text) on ONNX Runtime. It runs either in the server's `ai-worker` child process or in the user's browser. A new install starts with AI on (an upgrade does not turn it on). A browser or the server downloads a model only when it first needs one.
+
+## Who can use AI
+
+**Enable AI** turns AI on for the server. In **User Management**, the **AI Features** button on each account opens four permissions, all on by default:
+
+- AI search and similar media
+- People
+- Camera and lens tags
+- Trip galleries
+
+Each user can turn an allowed feature on or off in their account settings, under **Smart Organization**. AI search starts on. The others start off. A blocked feature cannot be turned on.
+
+Blocking camera and lens tags or trip galleries also turns off the user's own switch for it. After you allow it again, the user turns it back on.
+
+Upgrading a server that already used AI keeps what was off: the old server-wide switches become blocked permissions on existing accounts. New accounts get everything.
 
 ## Where each model runs
 

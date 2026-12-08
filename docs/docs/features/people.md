@@ -3,7 +3,7 @@ title: People
 sidebar_position: 8
 ---
 
-People finds faces in photos and groups them into private, named identities. Enable it in **Settings → People**, after an administrator enables AI, People and your account's AI access. Administrator and personal People switches default to off.
+People finds faces in photos and groups them into private, named identities. Turn it on in account settings, under **Smart Organization**. AI must be on for the server. Your account needs the **People** permission under **AI Features**, which is on by default. Your personal People switch is off by default.
 
 On desktop, open **Library → People**. On a phone, open **Albums → People**. The main list shows named people and unnamed people found in at least two different photos. **To organize** contains single-photo identities. Counts are distinct photos, even when a person appears more than once in a photo.
 

@@ -46,6 +46,8 @@ export function useAiSearch() {
       if (
         !next.ready ||
         !next.enabled ||
+        next.searchAllowed === false ||
+        next.searchOn === false ||
         !next.globalEnabled ||
         (capabilities.value && capabilities.value.profileId !== next.profileId)
       )

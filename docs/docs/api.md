@@ -27,7 +27,7 @@ Authorization is kept in memory and clears on reload. Swagger assets are bundled
 
 Legacy operations usually return HTTP 200 even for business failures. Check `msgCode` as well as HTTP status. AI routes and the newer scoped read APIs use actual HTTP error statuses. Some credential operations return raw text, arrays or binary content. A legacy `pageNum` means total pages, while newer cursor APIs return their documented cursor fields.
 
-`GET /healthz` reports database/controller readiness, including maintenance state. `GET /demo` exposes only the intentionally public demo configuration. Browser AI uses `/ai/preference`, `/ai/index`, `/ai/index/pending`, `/ai/search/vector`, photo/upload embedding endpoints and pinned `/models/...` assets; the complete contracts are in Swagger. Never substitute an API credential for an account session on these routes.
+`GET /healthz` reports database/controller readiness, including maintenance state. `GET /demo` exposes only the intentionally public demo configuration. Browser AI uses `/ai/preference`, `/ai/index`, `/ai/index/pending`, `/ai/search/vector`, photo/upload embedding endpoints and pinned `/models/...` assets; the complete contracts are in Swagger. Never substitute an API credential for an account session on these routes. `PUT /ai/preference` with `{"search": false}` turns off the account's own AI search. Administrators set per-account permissions with `PATCH /admin/users/{userId}/ai`.
 
 ## Feature endpoints
 

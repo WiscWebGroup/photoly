@@ -16,8 +16,18 @@ import { useAuthStore } from '@/stores/auth'
 const emit = defineEmits<{ libraryChanged: [change?: { type: string; photo: Photo }] }>()
 const autoSubmitted = ref(false)
 const props = defineProps<{ mode: 'text' | 'image' | 'similar'; source?: Photo }>()
-const { capabilities, result, busy, error, notice, search, searchOnServer, cancel, clear, refreshCapabilities } =
-  useAiSearch()
+const {
+  capabilities,
+  result,
+  busy,
+  error,
+  notice,
+  search,
+  searchOnServer,
+  cancel,
+  clear,
+  refreshCapabilities,
+} = useAiSearch()
 const auth = useAuthStore()
 const text = ref(''),
   topK = ref(20),
@@ -35,11 +45,23 @@ const formats = computed(() =>
 )
 const accept = computed(() => formats.value.map((f) => `.${f}`).join(','))
 const allowed = computed(
-  () => capabilities.value?.ready && capabilities.value.enabled && capabilities.value.globalEnabled,
+  () =>
+    capabilities.value?.ready &&
+    capabilities.value.enabled &&
+    capabilities.value.searchAllowed !== false &&
+    capabilities.value.searchOn !== false &&
+    capabilities.value.globalEnabled,
 )
-const unavailable = computed(() =>
-  capabilities.value?.reason ? aiMessage(capabilities.value.reason) : '',
-)
+const unavailable = computed(() => {
+  const caps = capabilities.value
+  const reason =
+    caps?.searchAllowed === false
+      ? 'not_enabled_for_user'
+      : caps?.searchOn === false
+        ? 'search_off'
+        : caps?.reason
+  return reason ? aiMessage(reason) : ''
+})
 const inputClass = 'h-9 rounded-md border bg-background px-3 text-sm'
 function removeQueryImage() {
   removeFile()

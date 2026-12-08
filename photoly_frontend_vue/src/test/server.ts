@@ -34,7 +34,7 @@ export const server = setupServer(
         available: false,
         visible: false,
         choosable: true,
-        reason: 'people_disabled',
+        reason: 'ai_disabled',
       },
       model: {},
     }),
@@ -62,14 +62,14 @@ export const server = setupServer(
         devices: false,
         trips: false,
         available: false,
-        reason: 'smart_tag_disabled',
+        reason: 'ai_disabled',
       },
     }),
   ),
   http.get(`${API}/ai/smart/status`, () =>
     json({
       msgCode: 200,
-      t: { processed: 0, total: 0, failed: 0, reason: 'smart_tag_disabled', pending: false },
+      t: { processed: 0, total: 0, failed: 0, reason: 'ai_disabled', pending: false },
     }),
   ),
   http.get(`${API}/ai/smart/dismissed`, () =>

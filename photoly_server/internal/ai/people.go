@@ -58,18 +58,16 @@ func (p *People) preference(ctx context.Context, q Q, uid int64, lock bool) (Peo
 		return pref, nil, err
 	}
 	var permitted bool
-	if err = q.QueryRow(ctx, `SELECT ai_search_enabled FROM "user" WHERE user_id=$1`, uid).Scan(&permitted); err != nil {
+	if err = q.QueryRow(ctx, `SELECT ai_search_enabled AND NOT 'people'=ANY(ai_denied) FROM "user" WHERE user_id=$1`, uid).Scan(&permitted); err != nil {
 		return pref, nil, err
 	}
-	pref.Available = cfg.Bool("enabled") && cfg.Bool("people_enabled") && permitted
+	pref.Available = cfg.Bool("enabled") && permitted
 	pref.Visible = pref.Available && pref.Enabled
 	pref.Choosable = cfg.Str("placement_people") == "user"
 	pref.Placement = effectivePlacement(cfg.Str("placement_people"), pref.Placement)
 	switch {
 	case !cfg.Bool("enabled"):
 		pref.Reason = "ai_disabled"
-	case !cfg.Bool("people_enabled"):
-		pref.Reason = "people_disabled"
 	case !permitted:
 		pref.Reason = "ai_permission_required"
 	case !pref.Enabled:

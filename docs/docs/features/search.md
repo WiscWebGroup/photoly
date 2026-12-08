@@ -11,6 +11,12 @@ Smart Search is the default search mode. It has one text box and returns up to 1
 - Semantic results join them when available.
 - If semantic search fails, text results stay.
 
+## Turn AI search on or off
+
+AI search is on for each account until you turn it off in account settings, under **Smart Organization**. When it is off, you cannot search by description or load similar media, and Smart Search returns text matches only. Photos can still be processed for your other AI features.
+
+An administrator can block AI search for an account. You cannot turn a blocked feature on.
+
 ## Similar photos and videos
 
 Scroll down in the viewer to load **Similar photos and videos**.

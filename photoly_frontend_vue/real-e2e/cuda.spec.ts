@@ -45,16 +45,14 @@ test('two real CUDA models through the browser, controls, switching and rollback
     expect((await response.json()).msgCode).toBe(200)
   }
   await page.goto('/thepersonincharge/usermanage')
-  const toggle = page.getByRole('switch', { name: `AI search for user ${root.userId}` })
-  await expect(toggle).toBeEnabled()
-  if (!(await toggle.isChecked())) await toggle.click()
-  await expect(toggle).toBeChecked()
+  await expect(
+    page.getByRole('button', { name: `AI Features for user ${root.userId}` }),
+  ).toHaveText('All on')
   await page.goto('/thepersonincharge/ai')
   await expect(page.getByLabel('Inference device').locator('option[value=cuda]')).toBeEnabled({
     timeout: 45000,
   })
   await page.getByLabel('Inference device').selectOption('cuda')
-  await page.getByLabel('AI Search', { exact: true }).check()
   await page.getByText('Advanced settings', { exact: true }).click()
   await page.getByLabel('Minimum background interval (seconds)', { exact: true }).fill('1')
   await page.getByRole('button', { name: 'Save AI settings' }).click()
@@ -91,6 +89,8 @@ test('two real CUDA models through the browser, controls, switching and rollback
   }
   const reports: object[] = []
   const ids: number[] = []
+  // A new install starts with AI on; pause so the first model is chosen by Enable AI.
+  if ((await api('/admin/ai/settings')).enabled) await operation('Pause AI')
   for (const provider of ['siglip2', 'qwen3_vl']) {
     await page
       .locator('details')

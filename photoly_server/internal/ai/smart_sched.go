@@ -53,7 +53,7 @@ type SmartSched struct {
 }
 
 func (s *SmartSched) reconcile(ctx context.Context, q Q, cfg Settings) error {
-	if !cfg.Bool("enabled") || !cfg.Bool("smart_tag_enabled") {
+	if !cfg.Bool("enabled") {
 		return nil
 	}
 	read := func(after int64) ([]*smartPref, error) {
@@ -120,8 +120,6 @@ func (s *SmartSched) Tick(ctx context.Context) (bool, error) {
 	switch {
 	case !cfg.Bool("enabled"):
 		reason = "ai_disabled"
-	case !cfg.Bool("smart_tag_enabled"):
-		reason = "smart_tag_disabled"
 	case cfg.Bool("maintenance"):
 		reason = "maintenance"
 	case cfg.Str("scheduler") != "running":

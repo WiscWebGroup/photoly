@@ -526,6 +526,8 @@ type User struct {
 	StorageOverride bool
 	MaxStorageBytes *int64
 	UsedBytes       *int64
+	AiDenied        []string
+	AiSearchOff     bool
 }
 
 type UserAiPreference struct {

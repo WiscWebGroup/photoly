@@ -42,6 +42,7 @@ import {
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import PeopleSettings from '@/components/PeopleSettings.vue'
+import AiSearchSetting from '@/components/AiSearchSetting.vue'
 import SmartOrganizationSettings from '@/components/SmartOrganizationSettings.vue'
 import StorageSourcesSetting from '@/components/StorageSourcesSetting.vue'
 import AiDeviceSettings from '@/components/ai/AiDeviceSettings.vue'
@@ -518,11 +519,11 @@ onMounted(() => {
         </h2>
         <p class="text-muted-foreground text-sm">
           Sorts photos and videos into camera and lens tags, trip galleries from time and place, and
-          groups faces into people.
+          groups faces into people. AI search finds them by description.
         </p>
       </div>
       <SmartOrganizationSettings class="max-w-[560px]"
-        ><PeopleSettings
+        ><AiSearchSetting class="mb-3" /><PeopleSettings
       /></SmartOrganizationSettings>
     </section>
 

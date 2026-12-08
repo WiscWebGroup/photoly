@@ -8,12 +8,10 @@ For rules and user controls, see [Smart Organization](../features/smart-organiza
 ## Deploy and enable
 
 1. Rebuild and restart. Migration `0005_smart_organization` adds five companion tables and content and vector invalidation triggers. It does not rewrite existing vectors, media or catalogs.
-2. Go to **Admin → AI → Settings and resource limits**. Enable global AI and **Enable Smart Organization**.
-3. Grant the account AI access.
+2. Go to **Admin → AI Management** and check that AI is on. A new install starts with it on. Otherwise select **Enable AI**.
+3. In **User Management**, check the account's **AI Features** permissions. They are on by default.
 4. Start or resume the existing background scheduler.
-5. In personal settings, enable **Smart Organization for my library**.
-
-Both Smart Organization switches are off by default.
+5. In personal settings, enable **Camera and lens tags** or **Trip galleries**. Both are off by default.
 
 Personal settings show progress, wait reasons and failures. **Refresh and retry** requests another pass. It also retries failed metadata reads.
 
@@ -21,12 +19,11 @@ Deployment uses the existing Compose services and migration steps. See [AI manag
 
 ### Gates
 
-Photoly checks all four gates again before each automatic commit:
+Photoly checks all three gates again before each automatic commit:
 
 1. Global AI
-2. Administrator Smart Organization setting
-3. Account AI access
-4. User opt-in
+2. Account **AI Features**
+3. User opt-in
 
 Processing pauses for:
 
@@ -74,7 +71,6 @@ All routes need `HRD-Token`. They act only on the current user.
 
 Other changes:
 
-- Admin settings accept `smart_tag_enabled` with the existing generation fence.
 - Admin status adds `smartTag`.
 - Tag and gallery lists, and photo association reads, accept `includeSmart=true`. Only then do they add a `smart` object, or `null` for an ordinary item. Without it, legacy response fields do not change.
 - Existing edit, member and delete endpoints record smart overrides.
