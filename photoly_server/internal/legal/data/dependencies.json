@@ -66,8 +66,8 @@
   },
   {
     "name": "github.com/dustin/go-humanize",
-    "version": "v1.0.1",
-    "source": "https://pkg.go.dev/github.com/dustin/go-humanize@v1.0.1",
+    "version": "v1.1.0",
+    "source": "https://pkg.go.dev/github.com/dustin/go-humanize@v1.1.0",
     "license": "MIT",
     "status": "notice-collected",
     "files": [
@@ -157,8 +157,8 @@
   },
   {
     "name": "github.com/jackc/pgx/v5",
-    "version": "v5.7.4",
-    "source": "https://pkg.go.dev/github.com/jackc/pgx/v5@v5.7.4",
+    "version": "v5.11.0",
+    "source": "https://pkg.go.dev/github.com/jackc/pgx/v5@v5.11.0",
     "license": "MIT",
     "status": "notice-collected",
     "files": [
@@ -174,8 +174,8 @@
   },
   {
     "name": "github.com/jackc/puddle/v2",
-    "version": "v2.2.2",
-    "source": "https://pkg.go.dev/github.com/jackc/puddle/v2@v2.2.2",
+    "version": "v2.2.3",
+    "source": "https://pkg.go.dev/github.com/jackc/puddle/v2@v2.2.3",
     "license": "MIT",
     "status": "notice-collected",
     "files": [
@@ -265,8 +265,8 @@
   },
   {
     "name": "github.com/klauspost/compress",
-    "version": "v1.18.0",
-    "source": "https://pkg.go.dev/github.com/klauspost/compress@v1.18.0",
+    "version": "v1.20.1",
+    "source": "https://pkg.go.dev/github.com/klauspost/compress@v1.20.1",
     "license": "Apache-2.0 AND BSD-3-Clause AND MIT",
     "status": "notice-collected",
     "files": [
@@ -426,8 +426,8 @@
   },
   {
     "name": "github.com/pressly/goose/v3",
-    "version": "v3.24.3",
-    "source": "https://pkg.go.dev/github.com/pressly/goose/v3@v3.24.3",
+    "version": "v3.29.0",
+    "source": "https://pkg.go.dev/github.com/pressly/goose/v3@v3.29.0",
     "license": "MIT",
     "status": "notice-collected",
     "files": [
@@ -452,8 +452,8 @@
   },
   {
     "name": "github.com/sethvargo/go-retry",
-    "version": "v0.3.0",
-    "source": "https://pkg.go.dev/github.com/sethvargo/go-retry@v0.3.0",
+    "version": "v0.5.0",
+    "source": "https://pkg.go.dev/github.com/sethvargo/go-retry@v0.5.0",
     "license": "Apache-2.0",
     "status": "notice-collected",
     "files": [
@@ -504,8 +504,8 @@
   },
   {
     "name": "golang.org/x/crypto",
-    "version": "v0.45.0",
-    "source": "https://pkg.go.dev/golang.org/x/crypto@v0.45.0",
+    "version": "v0.58.0",
+    "source": "https://pkg.go.dev/golang.org/x/crypto@v0.58.0",
     "license": "BSD-3-Clause",
     "status": "notice-collected",
     "files": [
@@ -530,8 +530,8 @@
   },
   {
     "name": "golang.org/x/net",
-    "version": "v0.47.0",
-    "source": "https://pkg.go.dev/golang.org/x/net@v0.47.0",
+    "version": "v0.61.0",
+    "source": "https://pkg.go.dev/golang.org/x/net@v0.61.0",
     "license": "BSD-3-Clause",
     "status": "notice-collected",
     "files": [
@@ -543,8 +543,8 @@
   },
   {
     "name": "golang.org/x/sync",
-    "version": "v0.19.0",
-    "source": "https://pkg.go.dev/golang.org/x/sync@v0.19.0",
+    "version": "v0.24.0",
+    "source": "https://pkg.go.dev/golang.org/x/sync@v0.24.0",
     "license": "BSD-3-Clause",
     "status": "notice-collected",
     "files": [
@@ -556,8 +556,8 @@
   },
   {
     "name": "golang.org/x/sys",
-    "version": "v0.38.0",
-    "source": "https://pkg.go.dev/golang.org/x/sys@v0.38.0",
+    "version": "v0.49.0",
+    "source": "https://pkg.go.dev/golang.org/x/sys@v0.49.0",
     "license": "BSD-3-Clause",
     "status": "notice-collected",
     "files": [
@@ -569,8 +569,8 @@
   },
   {
     "name": "golang.org/x/text",
-    "version": "v0.34.0",
-    "source": "https://pkg.go.dev/golang.org/x/text@v0.34.0",
+    "version": "v0.43.0",
+    "source": "https://pkg.go.dev/golang.org/x/text@v0.43.0",
     "license": "BSD-3-Clause",
     "status": "notice-collected",
     "files": [
