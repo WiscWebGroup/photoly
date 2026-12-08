@@ -12,7 +12,7 @@ Set Photoly options with environment variables. Put them in `.env`. The file `.e
 | `ADMIN_EMAIL`, `ADMIN_PASSWORD` | Administrator account seeded on first start. |
 | `PUBLIC_BASE_URL` | Externally reachable API URL used for share links. |
 | `TIMEZONE` | Fallback time zone. Used when a capture time has no offset or location. |
-| `MAX_CONTENT_LENGTH` | Maximum size of one upload request. Default: 600 MiB. |
+| `MAX_CONTENT_LENGTH` | Maximum size of one non-upload request body. Uploaded files have no size limit. Default: 600 MiB. |
 
 ## Uploads and media
 

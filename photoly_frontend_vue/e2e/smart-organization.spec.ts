@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test'
 import { mockApi, ok, openDetails, photo, signIn } from './mockApi'
-import { settingsFixture, statusFixture, adminCapabilitiesFixture } from '../src/test/aiFixtures'
+import { statusFixture, adminCapabilitiesFixture } from '../src/test/aiFixtures'
 
 const camera = {
   id: 1,
@@ -27,7 +27,8 @@ test.beforeEach(async ({ page }) => {
 })
 
 test('opt in, refresh and restore smart items', async ({ page }) => {
-  let enabled = false
+  let devices = false
+  let trips = false
   let removed = true
   const calls = await mockApi(page, {
     '/user/getInfo': ok({
@@ -37,8 +38,12 @@ test('opt in, refresh and restore smart items', async ({ page }) => {
       createDate: '2026-01-01',
     }),
     '/ai/smart/settings': (call) => {
-      if (call.method === 'PATCH') enabled = (call.body as { enabled: boolean }).enabled
-      return ok({ enabled, available: true, reason: null })
+      if (call.method === 'PATCH') {
+        const body = call.body as { devices?: boolean; trips?: boolean }
+        devices = body.devices ?? devices
+        trips = body.trips ?? trips
+      }
+      return ok({ enabled: devices || trips, devices, trips, available: true, reason: null })
     },
     '/ai/smart/status': ok({
       processed: 25,
@@ -55,18 +60,20 @@ test('opt in, refresh and restore smart items', async ({ page }) => {
     },
   })
   await page.goto('/home/ManagePart#smart')
-  const toggle = page.getByRole('checkbox', { name: 'Enable my Smart Tag' })
+  const toggle = page.getByRole('checkbox', { name: 'Enable Camera and lens tags' })
   await expect(toggle).not.toBeChecked()
+  await expect(page.getByRole('checkbox', { name: 'Enable Trip galleries' })).not.toBeChecked()
   await toggle.check()
-  await expect(page.getByText('Smart Tag settings saved.')).toBeVisible()
+  await expect(page.getByText('Smart Organization settings saved.')).toBeVisible()
+  expect(calls.find((c) => c.method === 'PATCH')?.body).toEqual({ devices: true })
   await expect(page.getByText('25 / 50 media inspected · 1 failed')).toBeVisible()
   await page.getByRole('button', { name: 'Refresh and retry' }).click()
-  await page.getByText('Deleted smart items', { exact: true }).click()
+  await page.locator('summary', { hasText: 'Deleted smart items' }).click({ position: { x: 4, y: 4 } })
   await page.getByRole('button', { name: 'Restore iPhone 13' }).click()
   await expect(page.getByText('No deleted smart items.')).toBeVisible()
   expect(calls.some((c) => c.path === '/ai/smart/refresh')).toBe(true)
   await page
-    .locator('[aria-label="Smart Tag settings"]')
+    .locator('[aria-label="Smart Organization settings"]')
     .screenshot({ path: test.info().outputPath('smart-settings.png') })
 })
 
@@ -125,40 +132,19 @@ test('smart tags, gallery details and viewer selectors have consistent badges', 
   ).toBe(true)
 })
 
-test('administrator enables Smart Tag and sees progress and pause reasons', async ({ page }) => {
-  let settings = { ...settingsFixture, smart_tag_enabled: false }
-  const calls = await mockApi(page, {
+test('administrator sees Smart Organization progress and pause reasons', async ({ page }) => {
+  await mockApi(page, {
     '/admin/auth': ok(true),
     '/admin/ai/capabilities': ok(adminCapabilitiesFixture),
     '/admin/ai/profiles': ok({ registry: [], profiles: [] }),
-    '/admin/ai/settings': (call) => {
-      if (call.method === 'PATCH')
-        settings = {
-          ...settings,
-          ...(call.body as { settings: object }).settings,
-          generation: settings.generation + 1,
-        }
-      return ok(settings)
-    },
-    '/admin/ai/status': () =>
-      ok({
-        ...statusFixture,
-        settings,
-        smartTag: { processed: 30, total: 50, failed: 2, reason: 'maintenance' },
-      }),
+    '/admin/ai/status': ok({
+      ...statusFixture,
+      smartTag: { processed: 30, total: 50, failed: 2, reason: 'maintenance' },
+    }),
   })
   await page.goto('/thepersonincharge/ai')
-  await page.getByLabel('Smart Tag', { exact: true }).check()
-  await expect(page.getByLabel('Smart Tag progress')).toContainText('30 / 50')
-  await expect(page.getByLabel('Smart Tag progress')).toContainText('Paused for maintenance')
-  await expect
-    .poll(() =>
-      calls.some(
-        (c) =>
-          c.method === 'PATCH' &&
-          (c.body as { settings?: { smart_tag_enabled?: boolean } })?.settings
-            ?.smart_tag_enabled === true,
-      ),
-    )
-    .toBe(true)
+  await expect(page.getByLabel('Smart Organization progress')).toContainText('30 / 50')
+  await expect(page.getByLabel('Smart Organization progress')).toContainText(
+    'Paused for maintenance',
+  )
 })

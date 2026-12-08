@@ -36,7 +36,11 @@ beforeEach(async () => {
         new URL(request.url).searchParams
           .get('ids')!
           .split(',')
-          .map((id) => ({ userId: Number(id), enabled: false })),
+          .map((id) => ({
+            userId: Number(id),
+            enabled: false,
+            features: { search: false, people: false, devices: false, trips: false },
+          })),
       ),
     ),
   )

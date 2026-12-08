@@ -33,6 +33,7 @@ const cors = {
 
 // What a freshly signed-up user with an empty library sees.
 const defaults: Record<string, Reply> = {
+  '/namespace/pins': ok({ items: [], defaultNsId: null }),
   '/maintenance/status': ok({ mode: 'off' }),
   '/admin/runtime': ok({ uptimeSeconds: 120, startedAt: '2026-01-01T00:00:00Z', bootId: 'test' }),
   '/admin/resources/current': ok({
@@ -54,17 +55,23 @@ const defaults: Record<string, Reply> = {
       available: false,
       visible: false,
       choosable: true,
-      reason: 'people_disabled',
+      reason: 'ai_disabled',
     },
     model: {},
   }),
   '/ai/people/status': ok({ total: 0, ready: 0, failed: 0, processing: 0, pending: 0 }),
-  '/ai/smart/settings': ok({ enabled: false, available: false, reason: 'smart_tag_disabled' }),
+  '/ai/smart/settings': ok({
+    enabled: false,
+    devices: false,
+    trips: false,
+    available: false,
+    reason: 'ai_disabled',
+  }),
   '/ai/smart/status': ok({
     processed: 0,
     total: 0,
     failed: 0,
-    reason: 'smart_tag_disabled',
+    reason: 'ai_disabled',
     pending: false,
   }),
   '/ai/smart/dismissed': ok({ items: [], nextAfter: null }),
@@ -75,7 +82,7 @@ const defaults: Record<string, Reply> = {
     ready: false,
     reason: 'disabled',
   }),
-  '/uploads': ok({ batches: [], total: 0, maxFileBytes: 629145600 }),
+  '/uploads': ok({ batches: [], total: 0 }),
   '/admin/user-groups': ok([
     { id: 1, name: 'Default', maxStorageBytes: 50000000000, isDefault: true, memberCount: 3 },
   ]),

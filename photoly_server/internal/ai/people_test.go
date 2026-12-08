@@ -43,7 +43,6 @@ func newPeopleFixture(t *testing.T) *peopleFixture {
 	}
 	cfg := defaults()
 	cfg["enabled"] = true
-	cfg["people_enabled"] = true
 	cfg["scheduler"] = "running"
 	cfg["cpu_pause_percent"] = 100
 	cfg["cpu_resume_percent"] = 99
@@ -123,18 +122,18 @@ func (f *peopleFixture) list(mode string) []Person {
 }
 func TestPeopleGates(t *testing.T) {
 	f := newPeopleFixture(t)
-	for mask := 0; mask < 16; mask++ {
-		f.exec(`UPDATE ai_control_state SET desired=desired||jsonb_build_object('enabled',$1::bool,'people_enabled',$2::bool) WHERE name='global'`, mask&1 != 0, mask&2 != 0)
-		f.exec(`UPDATE "user" SET ai_search_enabled=$2 WHERE user_id=$1`, f.uid, mask&4 != 0)
-		f.exec(`UPDATE people_preference SET enabled=$2 WHERE user_id=$1`, f.uid, mask&8 != 0)
+	for mask := 0; mask < 8; mask++ {
+		f.exec(`UPDATE ai_control_state SET desired=desired||jsonb_build_object('enabled',$1::bool) WHERE name='global'`, mask&1 != 0)
+		f.exec(`UPDATE "user" SET ai_search_enabled=$2 WHERE user_id=$1`, f.uid, mask&2 != 0)
+		f.exec(`UPDATE people_preference SET enabled=$2 WHERE user_id=$1`, f.uid, mask&4 != 0)
 		pref, _, err := f.p.preference(f.ctx, f.p.pool, f.uid, false)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if pref.Visible != (mask == 15) {
+		if pref.Visible != (mask == 7) {
 			t.Fatalf("mask %d visible %v", mask, pref.Visible)
 		}
-		if mask != 15 {
+		if mask != 7 {
 			if _, err = f.p.list(f.ctx, f.uid, map[string]string{}); err == nil {
 				t.Fatalf("mask %d readable", mask)
 			}
@@ -423,6 +422,35 @@ func TestPeopleAdminPermissionRestoration(t *testing.T) {
 	var ready int
 	if err := f.p.pool.QueryRow(f.ctx, `SELECT count(*) FROM people_media WHERE user_id=$1 AND status='ready'`, f.uid).Scan(&ready); err != nil || ready != 2 {
 		t.Fatal("re-authorized jobs lost", ready, err)
+	}
+}
+
+func TestAIFeatureAccess(t *testing.T) {
+	f := newPeopleFixture(t)
+	admin := &Admin{pool: f.p.pool}
+	access := map[string]any{"search": true, "people": false, "devices": false, "trips": true}
+	f.exec(`INSERT INTO smart_preference (user_id, enabled, devices_enabled) VALUES ($1, true, true)
+		ON CONFLICT (user_id) DO UPDATE SET enabled=true, devices_enabled=true`, f.uid)
+	if _, err := admin.SetUser(f.ctx, f.uid, access); err != nil {
+		t.Fatal(err)
+	}
+	if pref, _, err := f.p.preference(f.ctx, f.p.pool, f.uid, false); err != nil || pref.Available || pref.Reason != "ai_permission_required" {
+		t.Fatal("denied People still available", pref, err)
+	}
+	smart := &Smart{pool: f.p.pool}
+	got, err := smart.GetSettings(f.ctx, f.uid)
+	if err != nil || got["devices"] != false || got["devicesAllowed"] != false || got["tripsAllowed"] != true {
+		t.Fatal("camera tags not blocked", got, err)
+	}
+	if _, err := smart.PatchSettings(f.ctx, f.uid, map[string]any{"devices": true}); err == nil {
+		t.Fatal("user turned on a denied feature")
+	}
+	states, err := admin.UserStates(f.ctx, []int64{f.uid})
+	if err != nil || states[0]["enabled"] != true || states[0]["features"].(map[string]bool)["people"] {
+		t.Fatal(states, err)
+	}
+	if _, err := admin.SetUser(f.ctx, f.uid, map[string]any{"search": true}); err == nil {
+		t.Fatal("partial feature map accepted")
 	}
 }
 

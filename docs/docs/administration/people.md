@@ -5,7 +5,7 @@ sidebar_position: 9
 
 ## Enable and deploy
 
-Apply Go migration `00013_people` through the existing migration command, rebuild the server and frontend, and use PostgreSQL with pgvector 0.8 or newer (iterative HNSW scans). Migration adds companion tables and a content-replacement trigger; it does not rewrite photos or search vectors. Both People feature switches default off. Enable global AI → administrator People → account AI permission → personal People. People uses the existing account `ai_search_enabled` permission but does not require a search profile, search model or completed search index.
+Apply Go migration `00013_people` through the existing migration command, rebuild the server and frontend, and use PostgreSQL with pgvector 0.8 or newer (iterative HNSW scans). Migration adds companion tables and a content-replacement trigger; it does not rewrite photos or search vectors. Enable global AI, check the account's **AI Features** (on by default), then turn on personal People (off by default). People uses the existing account `ai_search_enabled` permission but does not require a search profile, search model or completed search index.
 
 Admin AI offers **Where People runs** (Server / Browser / Let users choose), independent of search indexing. The default is Let users choose; personal default is Browser. The AI worker panel exposes independent People load/unload controls and the shared worker's resident memory. CPU memory admission checks a 300 MB model estimate plus existing safety headroom. Actual process memory depends on image dimensions and other loaded models.
 

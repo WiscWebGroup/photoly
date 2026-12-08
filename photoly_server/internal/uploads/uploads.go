@@ -235,8 +235,6 @@ func (s *Service) register(ctx context.Context, uid int64, batchID string, raw a
 			state, errc := "pending", (*string)(nil)
 			if sfx := suffix(p); !media[sfx] && sfx != "zip" {
 				state, errc = "skipped", ptr("unsupported_file_type")
-			} else if size > s.Cfg.MaxContentLength {
-				state, errc = "failed", ptr("file_too_large")
 			}
 			if err = q.InsertUploadItem(ctx, dbgen.InsertUploadItemParams{ID: key, BatchID: b.ID, Path: p, Size: size, State: state, Error: errc, UpdatedAt: now()}); err != nil {
 				return err
@@ -275,9 +273,6 @@ func (s *Service) checkedCopy(dst io.Writer, src io.Reader, expected int64, h io
 			break
 		}
 		if err != nil {
-			if strings.Contains(err.Error(), "too large") {
-				return photo.Err("file_too_large", 413)
-			}
 			return err
 		}
 	}
@@ -449,7 +444,7 @@ func (s *Service) listing(ctx context.Context, uid int64, page int64, batchID st
 		out = append(out, map[string]any{"id": b.ID, "name": b.Name, "nsId": ip(b.NsID), "sealed": b.Sealed, "cancelled": b.Cancelled,
 			"createdAt": photo.IsoAware(b.CreatedAt), "counts": c})
 	}
-	return map[string]any{"activeCount": active, "failedCount": failed, "batches": out, "total": total, "maxFileBytes": s.Cfg.MaxContentLength}, nil
+	return map[string]any{"activeCount": active, "failedCount": failed, "batches": out, "total": total}, nil
 }
 
 func (s *Service) clearActivity(ctx context.Context, uid int64, batchID string) (any, error) {

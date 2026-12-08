@@ -288,7 +288,6 @@ func (s *svc) createUser(ctx context.Context, tx pgx.Tx, data map[string]any, ro
 	if must(q.EmailExists(ctx, email)) {
 		throw(-1, 400)
 	}
-	aiDefault, _ := q.NewUserAIDefault(ctx)
 	loc, err := time.LoadLocation(s.a.Cfg.Timezone)
 	if err != nil {
 		loc = time.UTC
@@ -302,7 +301,7 @@ func (s *svc) createUser(ctx context.Context, tx pgx.Tx, data map[string]any, ro
 		throw(-1, 400)
 	}
 	uid := must(q.InsertUser(ctx, dbgen.InsertUserParams{UserName: name, Email: email, Password: legacy.HashPassword(password), Role: role,
-		Uuid: photo.NewUUID(), CreateDate: naive, AiSearchEnabled: aiDefault}))
+		Uuid: photo.NewUUID(), CreateDate: naive}))
 	check(q.InsertRootNamespace(ctx, uid))
 	accountUUID := must(q.GetUserUUID(ctx, uid))
 	dir := must(storage.SafePath(s.a.Cfg.UploadFolder, deref(accountUUID)))

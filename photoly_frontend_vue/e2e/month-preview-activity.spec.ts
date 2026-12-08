@@ -77,7 +77,7 @@ test('failure alerts can be dismissed and finished activity cleared while active
       batch('Active import', 'processing'),
     ]
     await route.fulfill({
-      json: ok({ batches, total: batches.length, maxFileBytes: 1e6, failedCount, activeCount: 1 }),
+      json: ok({ batches, total: batches.length, failedCount, activeCount: 1 }),
       headers: { 'access-control-allow-origin': '*' },
     })
   })

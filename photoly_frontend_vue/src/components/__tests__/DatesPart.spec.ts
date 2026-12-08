@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { nextTick } from 'vue'
 import { http, delay } from 'msw'
 import { API, ok, server } from '@/test/server'
 import { button, mountWithApp, pageText } from '@/test/utils'
@@ -79,6 +80,10 @@ afterEach(() => vi.unstubAllGlobals())
 
 it('loads only visible pages of expanded months, pages by day, and recycles offscreen cards', async () => {
   mountWithApp(DatesPart)
+  await vi.waitFor(() => expect(button('June 2025, 102 photos')).toBeTruthy())
+  expect(button('June 2025, 102 photos').getAttribute('aria-expanded')).toBe('false')
+  expect(document.querySelector('[data-date-page="2025-06-01:0"]')).toBeNull()
+  button('June 2025, 102 photos').click()
   await vi.waitFor(() =>
     expect(document.querySelector('[data-date-page="2025-06-01:0"]')).toBeTruthy(),
   )
@@ -125,13 +130,33 @@ it('jumps straight to a calendar day, remembers hiding, refreshes on uploads and
     expect(localStorage.getItem('photoly-dates-calendar-visible')).toBe('false'),
   )
   button('Show photo calendar').click()
-  useUploadsStore().revision++
-  await vi.waitFor(() => expect(pageText()).not.toContain('2020-03-01-first.jpg'))
-  await vi.waitFor(() =>
-    expect(document.querySelector('[data-date-page="2020-03-01:0"]')).toBeTruthy(),
+  // An upload that changes nothing keeps the timeline on screen without refetching.
+  let summaries = 0
+  server.use(
+    http.get(`${API}/photo/getDateSummary`, () => {
+      summaries++
+      return ok(summary)
+    }),
   )
-  visibility('2020-03-01:0')
+  useUploadsStore().revision++
+  await vi.waitFor(() => expect(summaries).toBe(1))
+  expect(pageText()).toContain('2020-03-01-first.jpg')
+  expect(requests).toHaveLength(1)
+  // A new photo on that day refetches only that day, keeping its photos visible meanwhile.
+  server.use(
+    http.get(`${API}/photo/getDateSummary`, () =>
+      ok({
+        ...summary,
+        totalCount: 105,
+        days: [{ date: '2020-03-01', count: 2 }, summary.days[1]],
+      }),
+    ),
+  )
+  useUploadsStore().revision++
+  await vi.waitFor(() => expect(pageText()).toContain('105 photos'))
+  expect(pageText()).toContain('2020-03-01-first.jpg')
   await vi.waitFor(() => expect(requests).toHaveLength(2))
+  expect(requests[1]!.searchParams.get('day')).toBe('2020-03-01')
   useAuthStore().clear()
   await vi.waitFor(() => expect(pageText()).not.toContain('2020-03-01-first.jpg'))
   expect(document.querySelector('[aria-label="Photo calendar"]')).toBeNull()
@@ -157,12 +182,17 @@ it('ignores stale responses when sort changes and cancels collapsed months', asy
     }),
   )
   mountWithApp(DatesPart)
+  await vi.waitFor(() => expect(button('June 2025, 102 photos')).toBeTruthy())
+  button('June 2025, 102 photos').click()
   await vi.waitFor(() =>
     expect(document.querySelector('[data-date-page="2025-06-01:0"]')).toBeTruthy(),
   )
   visibility('2025-06-01:0')
   await vi.waitFor(() => expect(requests).toHaveLength(1))
   button('Oldest').click()
+  await vi.waitFor(() => expect(router.currentRoute.value.query.order).toBe('oldest'))
+  await nextTick()
+  button('March 2020, 1 photo').click()
   await vi.waitFor(() =>
     expect(document.querySelector('[data-date-page="2020-03-01:0"]')).toBeTruthy(),
   )
@@ -192,6 +222,8 @@ it('shows empty library and retries failed day requests locally', async () => {
     }),
   )
   mountWithApp(DatesPart)
+  await vi.waitFor(() => expect(button('June 2025, 102 photos')).toBeTruthy())
+  button('June 2025, 102 photos').click()
   await vi.waitFor(() =>
     expect(document.querySelector('[data-date-page="2025-06-01:0"]')).toBeTruthy(),
   )

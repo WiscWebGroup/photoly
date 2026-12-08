@@ -13,6 +13,7 @@ const cors = {
 export const json = (body: JsonBodyType) => HttpResponse.json(body, { headers: cors })
 
 export const server = setupServer(
+  http.get(`${API}/namespace/pins`, () => ok({ items: [], defaultNsId: null })),
   http.get(`${API}/admin/runtime`, () =>
     ok({ uptimeSeconds: 120, startedAt: '2026-01-01T00:00:00Z', bootId: 'test' }),
   ),
@@ -33,7 +34,7 @@ export const server = setupServer(
         available: false,
         visible: false,
         choosable: true,
-        reason: 'people_disabled',
+        reason: 'ai_disabled',
       },
       model: {},
     }),
@@ -44,9 +45,7 @@ export const server = setupServer(
   http.get(`${API}/maintenance/status`, () => ok({ mode: 'off' })),
   http.get(`${API}/demo`, () => json({ msgCode: 200, t: { enabled: false } })),
   http.get(`${API}/user/storage/sources`, () => ok([])),
-  http.get(`${API}/uploads`, () =>
-    json({ msgCode: 200, t: { batches: [], total: 0, maxFileBytes: 629145600 } }),
-  ),
+  http.get(`${API}/uploads`, () => json({ msgCode: 200, t: { batches: [], total: 0 } })),
   http.get(`${API}/admin/user-groups`, () =>
     json({
       msgCode: 200,
@@ -56,12 +55,21 @@ export const server = setupServer(
     }),
   ),
   http.get(`${API}/ai/smart/settings`, () =>
-    json({ msgCode: 200, t: { enabled: false, available: false, reason: 'smart_tag_disabled' } }),
+    json({
+      msgCode: 200,
+      t: {
+        enabled: false,
+        devices: false,
+        trips: false,
+        available: false,
+        reason: 'ai_disabled',
+      },
+    }),
   ),
   http.get(`${API}/ai/smart/status`, () =>
     json({
       msgCode: 200,
-      t: { processed: 0, total: 0, failed: 0, reason: 'smart_tag_disabled', pending: false },
+      t: { processed: 0, total: 0, failed: 0, reason: 'ai_disabled', pending: false },
     }),
   ),
   http.get(`${API}/ai/smart/dismissed`, () =>

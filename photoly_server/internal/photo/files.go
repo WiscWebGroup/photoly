@@ -151,6 +151,9 @@ type UserRow struct {
 func (s *Service) Atomic(ctx context.Context, uid int64, fn func(tx pgx.Tx, u UserRow, f *Files) error) error {
 	return s.atomic(ctx, uid, false, fn)
 }
+
+type scanBatchUsageKey struct{}
+
 func (s *Service) atomic(ctx context.Context, uid int64, scan bool, fn func(tx pgx.Tx, u UserRow, f *Files) error) error {
 	files, err := s.newFiles()
 	if err != nil {
@@ -182,11 +185,15 @@ func (s *Service) atomic(ctx context.Context, uid int64, scan bool, fn func(tx p
 	var isOverride bool
 	if uid != 0 {
 		u.ID = uid
-		if err = tx.QueryRow(ctx, `SELECT uuid FROM "user" WHERE user_id=$1 FOR KEY SHARE`, uid).Scan(&u.UUID); err != nil {
+		if err = tx.QueryRow(ctx, `SELECT uuid FROM "user" WHERE user_id=$1 `+storage.UserLockMode(ctx), uid).Scan(&u.UUID); err != nil {
 			return err
 		}
 	}
-	before := s.Usage(u.UUID)
+	batch, _ := ctx.Value(scanBatchUsageKey{}).(bool)
+	var before int64
+	if !batch && !scan {
+		before = s.Usage(u.UUID)
+	}
 	if err = fn(tx, u, files); err != nil {
 		return err
 	}
@@ -196,7 +203,12 @@ func (s *Service) atomic(ctx context.Context, uid int64, scan bool, fn func(tx p
 	if err = files.RecordVersions(ctx, tx); err != nil {
 		return err
 	}
-	if uid != 0 {
+	if uid != 0 && batch {
+		if _, err = tx.Exec(ctx, `UPDATE "user" SET used_bytes=greatest(0,used_bytes+$2) WHERE user_id=$1`, uid, files.LocalUsageDelta(u.UUID)); err != nil {
+			return err
+		}
+	}
+	if uid != 0 && !batch {
 		row, e := q.GetUserStorageForUpdate(ctx, uid)
 		if e != nil {
 			return e

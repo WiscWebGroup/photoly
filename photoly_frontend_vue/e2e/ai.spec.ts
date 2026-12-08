@@ -217,7 +217,7 @@ test('generation conflict preserves the draft until explicitly reloaded', async 
     page.getByLabel('Minimum background interval (seconds)', { exact: true }),
   ).toHaveValue('7')
 })
-test('user AI switch uses one batch read and rolls back a failed update', async ({ page }) => {
+test('user AI permissions use one batch read and rolls back a failed update', async ({ page }) => {
   const calls = await mockApi(page, {
     '/admin/isAdmin': ok(true),
     '/admin/getUsers': ok({
@@ -233,7 +233,13 @@ test('user AI switch uses one batch read and rolls back a failed update', async 
       ],
       total: 1,
     }),
-    '/admin/ai/users': ok([{ userId: 3, enabled: false }]),
+    '/admin/ai/users': ok([
+      {
+        userId: 3,
+        enabled: false,
+        features: { search: false, people: false, devices: false, trips: false },
+      },
+    ]),
   })
   await page.route(`${API}/admin/users/3/ai`, (route) =>
     route.fulfill({
@@ -243,9 +249,10 @@ test('user AI switch uses one batch read and rolls back a failed update', async 
     }),
   )
   await page.goto('/thepersonincharge/usermanage')
-  const toggle = page.getByRole('switch', { name: 'AI search for user 3' })
+  await page.getByRole('button', { name: 'AI Features for user 3' }).click()
+  const toggle = page.getByRole('dialog').getByLabel('People')
   await toggle.click()
-  await expect(page.getByRole('alert')).toContainText('could not be reached')
+  await expect(page.getByRole('dialog').getByRole('alert')).toContainText('could not be reached')
   await expect(toggle).not.toBeChecked()
   expect(calls.filter((c) => c.path === '/admin/ai/users')).toHaveLength(1)
 })
@@ -468,7 +475,7 @@ test('startup shows real download progress, survives refresh and permits Pause',
   })
 })
 
-test('feature switches save independently and failed startup can retry', async ({ page }) => {
+test('failed startup can retry', async ({ page }) => {
   const { state, calls } = await adminMocks(page)
   state.settings.enabled = true
   Object.assign(state, {
@@ -485,47 +492,8 @@ test('feature switches save independently and failed startup can retry', async (
   })
   await page.goto('/thepersonincharge/ai')
   await expect(page.getByText('AI startup failed', { exact: true })).toBeVisible()
-  await page.getByLabel('AI Search', { exact: true }).uncheck()
-  await expect.poll(() => state.settings.search_enabled).toBe(false)
-  await page.getByLabel('Smart Tag', { exact: true }).check()
-  await expect.poll(() => state.settings.smart_tag_enabled).toBe(true)
-  expect(state.settings.enabled).toBe(true)
-  expect(
-    calls
-      .filter((c) => c.path === '/admin/ai/settings')
-      .map((c) => (c.body as { settings: object }).settings),
-  ).toEqual([{ search_enabled: false }, { smart_tag_enabled: true }])
   await page.getByRole('button', { name: 'Enable AI', exact: true }).click()
   expect(calls.filter((c) => c.path === '/admin/ai/operations').at(-1)?.body).toMatchObject({
     command: 'ai.enable',
   })
-})
-
-test('a rejected feature change rolls the switch back', async ({ page }) => {
-  await adminMocks(page)
-  await page.route(`${API}/admin/ai/settings`, (route) =>
-    route.fulfill({
-      status: 409,
-      headers: { 'access-control-allow-origin': '*' },
-      json: { msgCode: 409, t: null, error: 'generation_conflict' },
-    }),
-  )
-  await page.goto('/thepersonincharge/ai')
-  const searchToggle = page.getByLabel('AI Search', { exact: true })
-  await expect(searchToggle).toBeChecked()
-  // The rejected request may roll back before uncheck() checks the final DOM state.
-  await searchToggle.click()
-  await expect(page.getByRole('alert')).toContainText('another session')
-  await expect(page.getByLabel('AI Search', { exact: true })).toBeChecked()
-})
-
-test('feature toggles preserve an unsaved resource draft', async ({ page }) => {
-  const { state } = await adminMocks(page)
-  await page.goto('/thepersonincharge/ai')
-  await page.getByLabel('CPU utilization (%)', { exact: true }).fill('80')
-  await page.getByLabel('Smart Tag', { exact: true }).check()
-  await expect.poll(() => state.settings.smart_tag_enabled).toBe(true)
-  await expect(page.getByLabel('CPU utilization (%)', { exact: true })).toHaveValue('80')
-  await page.getByRole('button', { name: 'Save AI settings', exact: true }).click()
-  await expect.poll(() => state.settings.cpu_pause_percent).toBe(80)
 })

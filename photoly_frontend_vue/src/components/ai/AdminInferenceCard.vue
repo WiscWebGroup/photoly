@@ -210,7 +210,7 @@ const sources = computed(() => props.status.indexSources)
           type="button"
           role="radio"
           :aria-checked="value(row.key) === o"
-          :disabled="busy || working || (row.kind === 'people' && !status.settings.people_enabled)"
+          :disabled="busy || working"
           :class="[
             'h-8 rounded-md px-3 text-sm font-medium',
             value(row.key) === o
@@ -347,9 +347,7 @@ const sources = computed(() => props.status.indexSources)
             type="button"
             variant="outline"
             size="sm"
-            :disabled="
-              busy || working || !status.settings.people_enabled || !status.settings.enabled
-            "
+            :disabled="busy || working || !status.settings.enabled"
             aria-label="Load People models"
             @click="loadPeople"
             >Load</Button

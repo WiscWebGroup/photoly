@@ -42,6 +42,7 @@ import {
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import PeopleSettings from '@/components/PeopleSettings.vue'
+import AiSearchSetting from '@/components/AiSearchSetting.vue'
 import SmartOrganizationSettings from '@/components/SmartOrganizationSettings.vue'
 import StorageSourcesSetting from '@/components/StorageSourcesSetting.vue'
 import AiDeviceSettings from '@/components/ai/AiDeviceSettings.vue'
@@ -72,8 +73,7 @@ const hasAiSettings = computed(() => !!browserAi.capabilities?.placement)
 const allSections = [
   { id: 'profile', label: 'Profile' },
   { id: 'password', label: 'Password' },
-  { id: 'smart', label: 'Smart Tag' },
-  { id: 'people', label: 'People' },
+  { id: 'smart', label: 'Smart Organization' },
   { id: 'storage', label: 'Storage' },
   { id: 'ai', label: 'AI on this device' },
   { id: 'api', label: 'API tokens' },
@@ -311,8 +311,7 @@ onMounted(() => {
           <li
             v-for="row in [
               { id: 'password', label: 'Password', icon: KeyRound, meta: '' },
-              { id: 'smart', label: 'Smart Tag', icon: Sparkles, meta: '' },
-              { id: 'people', label: 'People', icon: Sparkles, meta: '' },
+              { id: 'smart', label: 'Smart Organization', icon: Sparkles, meta: '' },
               { id: 'storage', label: 'Storage', icon: HardDrive, meta: '' },
               ...(hasAiSettings
                 ? [{ id: 'ai', label: 'AI on this device', icon: Cpu, meta: '' }]
@@ -516,26 +515,16 @@ onMounted(() => {
           id="smart-h"
           class="mb-1 text-base font-semibold max-md:text-2xl max-md:leading-8 max-md:tracking-[-0.01em]"
         >
-          Smart Tag
+          Smart Organization
         </h2>
         <p class="text-muted-foreground text-sm">
-          Sorts photos and videos into camera and lens tags, and trip galleries from time and place.
+          Sorts photos and videos into camera and lens tags, trip galleries from time and place, and
+          groups faces into people. AI search finds them by description.
         </p>
       </div>
-      <SmartOrganizationSettings class="max-w-[560px]" />
-    </section>
-
-    <section
-      v-show="showSection('people')"
-      id="people"
-      aria-labelledby="people-h"
-      class="grid scroll-mt-14 gap-x-12 gap-y-5 border-b pb-8 max-md:border-b-0 md:grid-cols-[minmax(0,280px)_minmax(0,1fr)]"
-    >
-      <div>
-        <h2 id="people-h" class="mb-1 text-base font-semibold max-md:text-2xl">People</h2>
-        <p class="text-muted-foreground text-sm">Find and organize people in your photos.</p>
-      </div>
-      <PeopleSettings class="max-w-[560px]" />
+      <SmartOrganizationSettings class="max-w-[560px]"
+        ><AiSearchSetting class="mb-3" /><PeopleSettings
+      /></SmartOrganizationSettings>
     </section>
 
     <section
@@ -729,5 +718,10 @@ onMounted(() => {
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>
+    <RouterLink
+      to="/legal"
+      class="text-muted-foreground block px-5 py-4 text-sm underline underline-offset-4"
+      >Licenses &amp; source</RouterLink
+    >
   </div>
 </template>

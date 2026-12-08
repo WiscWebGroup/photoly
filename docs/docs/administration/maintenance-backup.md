@@ -13,6 +13,20 @@ If draining takes more than two minutes, the page reports that it is still waiti
 
 Maintenance survives restarts and remains enabled after a task succeeds or fails. Inspect the result, then explicitly exit maintenance. Only one backup or restore can run at a time.
 
+![Maintenance and Backup page with maintenance active, empty password fields and a sample backup](../../screenshots/maintenance-backup.png)
+
+*This screenshot uses a simulated maintenance state and a fictional backup. No backup was created or restored to make this image, and no password is shown.*
+
+## Create and verify a backup
+
+1. Enter maintenance and wait for **Maintenance active**. Resolve any capability problems shown on the page.
+2. Enter the backup password twice, then choose **Create Backup**.
+3. Watch the task's stage and result. While a task runs, backup, restore and exit controls are unavailable.
+4. After success, use **Refresh** to inspect **Available backups** and copy the complete encrypted directory to independent storage.
+5. Choose **Exit Maintenance** when you are ready to resume service. Completing a backup does not exit automatically.
+
+A failed task remains visible for inspection. Resolve the reported problem before starting again; do not treat an incomplete directory as a restorable backup.
+
 ## What is included
 
 - PostgreSQL data, including accounts, permissions, albums, notes and AI results.
@@ -43,6 +57,19 @@ Each completed backup has a UUID directory containing encrypted archives, sequen
 
 ## Restore and migration
 
+Docker Desktop or a remounted local filesystem can assign new inode numbers to
+unchanged media. Before serving requests or starting workers, Photoly checks the
+default local library roots. If a root identity changed, it verifies the saved
+SHA-256 checksums of all managed originals and Live Photo companions, then rebuilds
+file and folder identities in one transaction. Media IDs, albums and notes remain
+intact. This verification can delay startup for large libraries; ordinary starts
+with unchanged root identities do not hash media. External sources are untouched.
+Missing files, changed or absent checksums, symlinks, and unverified content in a
+previously empty library are not accepted. Failed verification leaves identities intact
+and logs `local storage identity check`; the affected source remains unavailable.
+Restore the expected files before restarting, and keep other applications from
+modifying the managed library during verification.
+
 Copy a completed backup directory into the destination backup volume and refresh the page. Enter maintenance, select **Restore**, enter its password and confirm replacement of all current users, database records and local media.
 
 The destination must have the same schema revision, PostgreSQL major version and pgvector version. Restore does not upgrade an older backup. Deploy a compatible Photoly release first.
@@ -50,6 +77,8 @@ The destination must have the same schema revision, PostgreSQL major version and
 Photoly verifies the encrypted data and file inventory, restores media into a private staging directory and restores PostgreSQL into a staging database. Only after validation does it switch the instance. The media filesystem needs free capacity for the restored files in addition to the current library; PostgreSQL needs space for both databases. The default filesystem reserve is 512 MiB. Previous data is retained after a successful restore; the first version does not remove rollback data automatically.
 
 The original `/photoly` mount remains in place. Restored filesystem identities are rebuilt while media IDs and database relationships are preserved. Old login sessions are removed, temporary uploads are marked interrupted, and worker leases are reset. Sign in with an administrator account from the backup, verify the result, configure external connections, then exit maintenance.
+
+Identity rebuilding is finalized against the installed media paths after the directory switch, with original-content checksums verified before committing. On the first startup after upgrading an older completed restore, Photoly also performs this check once to repair stale staging identities. This does not re-import photos or change their IDs. If any required checksum is absent or differs, the repair is rolled back and the service stays in maintenance with a recovery error; it does not silently bypass the storage identity checks. External sources are excluded from this repair.
 
 When restoring saved storage credentials, configure `STORAGE_SECRET_KEY` on the destination. Photoly decrypts credentials with the source key inside the encrypted backup and encrypts them with the target key; it never overwrites deployment environment variables.
 

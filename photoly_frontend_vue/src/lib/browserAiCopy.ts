@@ -11,7 +11,8 @@ export function loadingCopy(
   kind: AiModelKind | null = 'text',
 ) {
   const name = kind === 'image' ? 'image model' : 'search model'
-  const amount = totalMB ? `${mb(loadedMB)} of ${mb(totalMB)} MB` : ''
+  // Tiny config files report before the weights; hide "0 of 0 MB" until there is a real size.
+  const amount = Math.round(totalMB) ? `${mb(loadedMB)} of ${mb(totalMB)} MB` : ''
   if (source === 'download')
     return {
       headline: `Downloading the ${name}`,

@@ -31,15 +31,17 @@ pnpm test:e2e
 
 `pnpm test` without `--run` starts watch mode. Playwright starts its own development server and covers Chromium, WebKit and mobile layouts using mocked APIs. Real backend/model browser tests use the separate opt-in configuration described in [AI operations](../docs/docs/ai-backend-operations.md). `pnpm format` rewrites source/test formatting and is not a read-only check.
 
+On Linux, `CI=1` runs WebKit in GTK mode to avoid stale WebGL screenshots in the headless WPE renderer. Install browser system dependencies with `pnpm exec playwright install --with-deps chromium webkit`, then run `CI=1 xvfb-run -a pnpm test:e2e`. CI generates an HTML report and uploads it with traces and screenshots when tests fail.
+
 ## User-facing features
 
 - Smart Search defaults to a single search box. Text matches appear first; semantic results update the ranking when available. Previous search modes remain selectable.
 - Photos and videos share the media viewer and similar recommendations. Results belong to each item and expire 30 seconds after leaving; Back to top also collapses them.
 - Edit Avatar supports dragging, zoom and keyboard adjustment within a circular preview; the upload is a complete square 512 × 512 JPEG.
 - Extract Text provides explicit recognition, editing, saving, copying and unsaved-change prompts. Recognition uses backend Tesseract, independently of model availability.
-- Smart tags/galleries have icons, labels and distinct styling. Personal settings provide opt-in, progress, refresh and restoration; administrators control availability in AI Management.
+- Smart Organization tags and galleries have icons, labels and distinct styling. Personal settings provide opt-in, progress, refresh and restoration; administrators set which accounts may use them in User Management.
 
-See [deployment](../README.md), [OCR](../docs/docs/ocr.md) and [Smart Tag](../docs/docs/smart-tag.md) for backend requirements and limits.
+See [deployment](../README.md), [OCR](../docs/docs/features/extract-text.md) and [Smart Organization](../docs/docs/features/smart-organization.md) for backend requirements and limits.
 
 
 ### Photo maps

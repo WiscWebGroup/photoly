@@ -225,20 +225,19 @@ func (q *Queries) InsertRootNamespace(ctx context.Context, userID int64) error {
 }
 
 const insertUser = `-- name: InsertUser :one
-INSERT INTO "user" (user_name, email, password, role, uuid, create_date, group_id, used_bytes, ai_search_enabled)
+INSERT INTO "user" (user_name, email, password, role, uuid, create_date, group_id, used_bytes)
 VALUES ($1, $2::text, $3::text, $4::text, $5::text, $6::timestamp,
-        (SELECT id FROM user_group WHERE is_default LIMIT 1), 0, $7)
+        (SELECT id FROM user_group WHERE is_default LIMIT 1), 0)
 RETURNING user_id
 `
 
 type InsertUserParams struct {
-	UserName        *string
-	Email           string
-	Password        string
-	Role            string
-	Uuid            string
-	CreateDate      time.Time
-	AiSearchEnabled bool
+	UserName   *string
+	Email      string
+	Password   string
+	Role       string
+	Uuid       string
+	CreateDate time.Time
 }
 
 func (q *Queries) InsertUser(ctx context.Context, arg InsertUserParams) (int64, error) {
@@ -249,7 +248,6 @@ func (q *Queries) InsertUser(ctx context.Context, arg InsertUserParams) (int64, 
 		arg.Role,
 		arg.Uuid,
 		arg.CreateDate,
-		arg.AiSearchEnabled,
 	)
 	var user_id int64
 	err := row.Scan(&user_id)
@@ -278,18 +276,6 @@ func (q *Queries) ListUserPhotoIDs(ctx context.Context, userID int64) ([]int64, 
 		return nil, err
 	}
 	return items, nil
-}
-
-const newUserAIDefault = `-- name: NewUserAIDefault :one
-SELECT coalesce((desired->>'new_user_default')::boolean, false)::boolean
-FROM ai_control_state WHERE name = 'global'
-`
-
-func (q *Queries) NewUserAIDefault(ctx context.Context) (bool, error) {
-	row := q.db.QueryRow(ctx, newUserAIDefault)
-	var column_1 bool
-	err := row.Scan(&column_1)
-	return column_1, err
 }
 
 const updateUserEmail = `-- name: UpdateUserEmail :exec

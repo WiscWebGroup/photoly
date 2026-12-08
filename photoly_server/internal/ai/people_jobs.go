@@ -99,7 +99,7 @@ func (p *People) claim(ctx context.Context, uid int64, placement string) (*Peopl
 	if pref.Reason != "" || pref.Placement != placement {
 		return nil, nil
 	}
-	if !p.policy.Decide(SystemUsage(p.root).toMap(), cfg).Allowed {
+	if len(p.blockers(cfg, placement)) > 0 {
 		return nil, nil
 	}
 	_, err = tx.Exec(ctx, `UPDATE ai_job SET status=CASE WHEN attempts>=3 THEN 'failed' ELSE 'queued' END,lease_token=NULL,reserved_bytes=0 WHERE kind='people' AND payload->>'user_id'=$1 AND status='running' AND lease_expires_at<now()`, fmt.Sprint(uid))
@@ -329,11 +329,11 @@ func (p *People) start(ctx context.Context) func() {
 			if err != nil {
 				continue
 			}
-			if !cfg.Bool("enabled") || !cfg.Bool("people_enabled") {
+			if !cfg.Bool("enabled") {
 				p.rt.UnloadModel("people")
 				continue
 			}
-			rows, err := p.pool.Query(ctx, `SELECT pref.user_id FROM people_preference pref JOIN "user" u ON u.user_id=pref.user_id WHERE pref.enabled AND NOT pref.paused AND u.ai_search_enabled AND ($2='server' OR ($2='user' AND pref.placement='server')) AND pref.user_id>$1 ORDER BY pref.user_id LIMIT 25`, after, cfg.Str("placement_people"))
+			rows, err := p.pool.Query(ctx, `SELECT pref.user_id FROM people_preference pref JOIN "user" u ON u.user_id=pref.user_id WHERE pref.enabled AND NOT pref.paused AND u.ai_search_enabled AND NOT 'people'=ANY(u.ai_denied) AND ($2='server' OR ($2='user' AND pref.placement='server')) AND pref.user_id>$1 ORDER BY pref.user_id LIMIT 25`, after, cfg.Str("placement_people"))
 			if err != nil {
 				continue
 			}
