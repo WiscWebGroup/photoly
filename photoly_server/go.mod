@@ -13,7 +13,7 @@ require (
 	github.com/pressly/goose/v3 v3.29.0
 	github.com/yalue/onnxruntime_go v1.37.0
 	golang.org/x/crypto v0.58.0
-	golang.org/x/image v0.36.0
+	golang.org/x/image v0.47.0
 	golang.org/x/net v0.61.0
 	golang.org/x/sys v0.49.0
 )

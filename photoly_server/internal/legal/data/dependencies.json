@@ -517,8 +517,8 @@
   },
   {
     "name": "golang.org/x/image",
-    "version": "v0.36.0",
-    "source": "https://pkg.go.dev/golang.org/x/image@v0.36.0",
+    "version": "v0.47.0",
+    "source": "https://pkg.go.dev/golang.org/x/image@v0.47.0",
     "license": "BSD-3-Clause",
     "status": "notice-collected",
     "files": [
