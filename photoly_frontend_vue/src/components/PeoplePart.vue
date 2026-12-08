@@ -308,7 +308,7 @@ onBeforeUnmount(() => {
           ><Button :disabled="selected.length < 2" @click="startMerge">Merge people</Button
           ><Button variant="ghost" @click="selected = []">Cancel</Button>
         </div>
-        <div class="grid grid-cols-3 gap-x-4 gap-y-6 sm:grid-cols-4 lg:grid-cols-6 xl:grid-cols-8">
+        <div class="grid grid-cols-3 gap-x-2 gap-y-6 sm:grid-cols-[repeat(auto-fill,8rem)]">
           <div
             v-for="p in items"
             :key="p.id"
