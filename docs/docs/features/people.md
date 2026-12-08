@@ -7,7 +7,7 @@ People finds faces in photos and groups them into private, named identities. Tur
 
 On desktop, open **Library → People**. On a phone, open **Albums → People**. The main list shows named people and unnamed people found in at least two different photos. **To organize** contains single-photo identities. Counts are distinct photos, even when a person appears more than once in a photo.
 
-Open a person to browse their photos across your whole library using the usual viewer. Search names, rename the person, or open **Manage faces** to choose a cover and correct a face. **This isn't this person** lets you create a new identity or select an existing one. **Not a face** removes a false detection. Select multiple cards, including cards across People and To organize, and choose **Merge**; choose which identity and name to retain. Old person links resolve to the retained identity.
+Open a person to browse their photos across your whole library using the usual viewer. Search names, rename the person, or open **Manage faces** to choose a cover and correct a face. **This isn't this person** lets you create a new identity or select an existing one. **Not a face** removes a false detection. Select multiple people with the circle on each avatar (it appears on hover), including people across People and To organize, and choose **Merge people**; choose which identity and name to retain. Old person links resolve to the retained identity.
 
 **Hide person** removes that person from ordinary lists, Gallery people and photo people. Open **Hidden** to restore them. Names and identities survive deletion of their last photo. Corrections take precedence over automatic retries.
 

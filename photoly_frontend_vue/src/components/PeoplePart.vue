@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Users, ChevronLeft } from '@lucide/vue'
+import { Users, ChevronLeft, Check } from '@lucide/vue'
 import { call } from '@/lib/http'
 import { storeToRefs } from 'pinia'
 import { usePeopleStore, type Person, type PersonFace, type PeoplePage } from '@/stores/people'
@@ -309,25 +309,48 @@ onBeforeUnmount(() => {
           ><Button variant="ghost" @click="selected = []">Cancel</Button>
         </div>
         <div class="grid grid-cols-3 gap-x-4 gap-y-6 sm:grid-cols-4 lg:grid-cols-6 xl:grid-cols-8">
-          <div v-for="p in items" :key="p.id" class="relative flex min-w-0 flex-col items-center">
-            <input
-              v-model="selected"
-              type="checkbox"
-              :value="p.id"
-              @change="selectedRecords[p.id] = p"
-              :aria-label="`Select ${p.name || 'unnamed person ' + p.id}`"
-              class="absolute top-0 left-0 z-10 size-4 accent-primary"
-            /><button
-              class="flex w-full flex-col items-center gap-2 rounded-xl p-2 transition-colors hover:bg-accent"
+          <div
+            v-for="p in items"
+            :key="p.id"
+            class="group relative flex min-w-0 flex-col items-center"
+          >
+            <button
+              class="flex w-full cursor-pointer flex-col items-center gap-2 rounded-xl p-2"
               @click="visit(p.id)"
             >
-              <PeopleAvatar :face-id="p.coverFaceId" class="w-full max-w-28" /><span
-                class="w-full truncate text-sm font-medium"
-                >{{ p.name || 'Unnamed person' }}</span
+              <PeopleAvatar
+                :face-id="p.coverFaceId"
+                class="w-full max-w-28 transition-shadow"
+                :class="
+                  selected.includes(p.id)
+                    ? 'ring-primary ring-offset-background ring-3 ring-offset-2'
+                    : 'group-hover:ring-primary/30 group-hover:ring-4'
+                "
+              /><span class="w-full truncate text-sm font-medium">{{
+                p.name || 'Unnamed person'
+              }}</span
               ><span class="text-muted-foreground text-xs"
                 >{{ p.count }} {{ p.count === 1 ? 'photo' : 'photos' }}</span
               >
             </button>
+            <!-- Square matching the avatar, so the select badge sits on the circle's edge. -->
+            <div
+              class="pointer-events-none absolute inset-x-2 top-2 mx-auto aspect-square max-w-28"
+            >
+              <input
+                v-model="selected"
+                type="checkbox"
+                :value="p.id"
+                @change="selectedRecords[p.id] = p"
+                :aria-label="`Select ${p.name || 'unnamed person ' + p.id}`"
+                class="peer border-border bg-background checked:border-primary checked:bg-primary focus-visible:outline-ring pointer-events-auto absolute top-0 left-0 size-6 cursor-pointer appearance-none rounded-full border-2 opacity-0 shadow-sm transition-opacity group-hover:opacity-100 checked:opacity-100 focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-offset-2 pointer-coarse:opacity-100"
+                :class="{ 'opacity-100': selected.length }"
+              /><Check
+                class="text-primary-foreground pointer-events-none absolute top-1 left-1 hidden size-4 peer-checked:block"
+                stroke-width="3"
+                aria-hidden="true"
+              />
+            </div>
           </div>
         </div>
         <p
