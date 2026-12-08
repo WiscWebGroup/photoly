@@ -137,6 +137,29 @@ async function load(more = false, force = false) {
     if (seq === sequence) loading.value = false
   }
 }
+// ponytail: counts one page and shows "99+" past it; add a count endpoint if the exact total matters.
+async function loadPending() {
+  if (!store.visible || id.value || store.pendingFresh) return
+  try {
+    const d = await store.request('pending-count', () =>
+      call<PeoplePage<Person>>({
+        url: '/ai/people/persons',
+        params: { mode: 'pending', limit: 100 },
+      }),
+    )
+    store.pendingCount = d.items.length
+    store.pendingFresh = true
+  } catch {
+    /* The chip is a hint; keep the last count. */
+  }
+}
+const pending = computed(() => store.pendingCount)
+const pendingLabel = computed(() =>
+  pending.value > 99
+    ? '99+ people'
+    : `${pending.value} ${pending.value === 1 ? 'person' : 'people'}`,
+)
+watch([id, () => store.visible, () => store.revision], loadPending, { immediate: true })
 async function action(fn: () => Promise<unknown>) {
   busy.value = true
   error.value = ''
@@ -157,6 +180,14 @@ function visit(personId: number) {
   router.push({ path: '/home/PeoplePart', query: { person: String(personId) } })
 }
 const selectedRecords = ref<Record<number, Person>>({})
+// Once anyone is selected, clicking a person toggles them instead of opening their page.
+function pick(p: Person) {
+  if (!selected.value.length) return visit(p.id)
+  selectedRecords.value[p.id] = p
+  selected.value = selected.value.includes(p.id)
+    ? selected.value.filter((id) => id !== p.id)
+    : [...selected.value, p.id]
+}
 const mergeOptions = computed(() =>
   selected.value.map((id) => selectedRecords.value[id]).filter((p): p is Person => !!p),
 )
@@ -292,8 +323,16 @@ onBeforeUnmount(() => {
             ]"
             :key="tab.id"
             :variant="mode === tab.id ? 'secondary' : 'ghost'"
+            class="relative"
+            :title="tab.id === 'pending' && pending ? `${pendingLabel} to organize` : undefined"
             @click="mode = tab.id"
-            >{{ tab.label }}</Button
+            >{{ tab.label
+            }}<span
+              v-if="tab.id === 'pending' && pending"
+              aria-hidden="true"
+              class="bg-primary text-primary-foreground absolute -top-1.5 -right-1.5 flex h-5 min-w-5 items-center justify-center rounded-full px-1 text-xs tabular-nums"
+              >{{ pending > 99 ? '99+' : pending }}</span
+            ></Button
           >
         </nav>
         <form class="flex max-w-lg gap-2" @submit.prevent="load(false, true)">
@@ -316,7 +355,7 @@ onBeforeUnmount(() => {
           >
             <button
               class="flex w-full cursor-pointer flex-col items-center gap-2 rounded-xl p-2"
-              @click="visit(p.id)"
+              @click="pick(p)"
             >
               <PeopleAvatar
                 :face-id="p.coverFaceId"
