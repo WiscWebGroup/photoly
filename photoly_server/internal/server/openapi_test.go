@@ -163,7 +163,7 @@ func TestOpenAPIResponses(t *testing.T) {
 	if err := f.a.Pool.QueryRow(f.ctx, `SELECT profile_id FROM embedding_profile WHERE fingerprint=$1`, ai.ONNXProfile().Fingerprint).Scan(&pid); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.a.Pool.Exec(f.ctx, `UPDATE ai_control_state SET desired=desired || jsonb_build_object('enabled',true,'search_profile_id',$1::bigint,'placement_image','user') WHERE name='global'`, pid); err != nil {
+	if _, err := f.a.Pool.Exec(f.ctx, `UPDATE ai_control_state SET desired=desired || jsonb_build_object('enabled',true,'maintenance',false,'search_profile_id',$1::bigint,'placement_image','user') WHERE name='global'`, pid); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := f.a.Pool.Exec(f.ctx, `UPDATE "user" SET ai_search_enabled=true WHERE user_id=$1`, f.uid); err != nil {
