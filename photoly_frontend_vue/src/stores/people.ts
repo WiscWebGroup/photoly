@@ -98,8 +98,12 @@ export const usePeopleStore = defineStore('people', () => {
   const requests = new Map<string, Promise<unknown>>()
   const avatars = new AvatarCache()
   let cacheEpoch = 0
+  // Stale after invalidate(); the last count stays on screen until the next one arrives.
+  const pendingCount = ref(0),
+    pendingFresh = ref(false)
   function invalidate() {
     cacheEpoch++
+    pendingFresh.value = false
     views.clear()
     requests.clear()
     avatars.clear()
@@ -409,6 +413,8 @@ export const usePeopleStore = defineStore('people', () => {
     refreshSaved,
     removeSaved,
     browseMode,
+    pendingCount,
+    pendingFresh,
     browseQuery,
     view,
     saveView,

@@ -188,9 +188,14 @@ test('settings pause, opt-out hides entry, and clear requires confirmation', asy
 test('merge selection survives switching between People and To organize', async ({ page }) => {
   const calls = await mockApi(page, routes())
   await page.goto('/home/PeoplePart')
+  await expect(page.getByRole('button', { name: 'To organize', exact: true })).toHaveText(
+    'To organize1',
+  )
   await page.getByRole('checkbox', { name: 'Select Alice' }).check()
   await page.getByRole('button', { name: 'To organize', exact: true }).click()
-  await page.getByRole('checkbox', { name: 'Select unnamed person 2' }).check()
+  // In select mode the card itself toggles the person.
+  await page.getByRole('button', { name: /Unnamed person/ }).click()
+  await expect(page.getByRole('checkbox', { name: 'Select unnamed person 2' })).toBeChecked()
   await page.getByRole('button', { name: 'Merge people', exact: true }).click()
   await page.getByRole('combobox', { name: 'Person to keep' }).selectOption('1')
   await page.getByRole('button', { name: 'Merge selected people' }).click()
