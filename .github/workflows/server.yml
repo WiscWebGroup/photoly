@@ -3,7 +3,7 @@ name: Server
 on:
   push:
     branches: [main]
-    paths: ['photoly_server/**', 'database/postgres-init/**', 'docker-compose.yml', '.github/workflows/server.yml']
+    paths: ['photoly_server/**', 'scripts/check-openapi.py', 'scripts/requirements-openapi.txt', 'scripts/update-credential-openapi.py', 'photoly_frontend_vue/src/lib/credentialEndpoints.json', 'database/postgres-init/**', 'docker-compose.yml', '.github/workflows/server.yml']
   pull_request:
 
 permissions:
@@ -26,6 +26,10 @@ jobs:
           filters: |
             server:
               - 'photoly_server/**'
+              - 'scripts/check-openapi.py'
+              - 'scripts/requirements-openapi.txt'
+              - 'scripts/update-credential-openapi.py'
+              - 'photoly_frontend_vue/src/lib/credentialEndpoints.json'
               - 'database/postgres-init/**'
               - 'docker-compose.yml'
               - '.github/workflows/server.yml'
@@ -66,7 +70,43 @@ jobs:
         with:
           go-version-file: photoly_server/go.mod
           cache-dependency-path: photoly_server/go.sum
+      # Ubuntu packages the HEVC encoder/decoder separately from the heif CLI tools.
+      - run: sudo apt-get update && sudo apt-get install -y libvips-tools util-linux ffmpeg libheif-examples libheif-plugin-x265 libheif-plugin-libde265 libimage-exiftool-perl
+      # Generated code in internal/db/gen must match internal/db/queries and the migrations.
+      # Keep generated queries reproducible with the pinned sqlc version.
+      - run: GOTOOLCHAIN=auto go run github.com/sqlc-dev/sqlc/cmd/sqlc@v1.31.1 generate && git diff --exit-code -- internal/db/gen
       - run: PGPASSWORD=ci psql -h localhost -U postgres -d photoly -c 'CREATE EXTENSION vector'
       - run: go run ./cmd/photoly migrate
       # TestWorker needs the ONNX Runtime shared library, which only the image carries.
       - run: go vet ./... && go test -skip TestWorker ./...
+      - name: Validate OpenAPI and real response samples
+        env:
+          OPENAPI_SAMPLE_OUTPUT: /tmp/openapi-samples.json
+          OPENAPI_BACKUP_SAMPLE_OUTPUT: /tmp/openapi-backup-samples.json
+        run: |
+          python3 -m venv /tmp/photoly-openapi-venv
+          /tmp/photoly-openapi-venv/bin/pip install -r ../scripts/requirements-openapi.txt
+          go test ./internal/server ./internal/backup -run TestOpenAPI -count=1
+          /tmp/photoly-openapi-venv/bin/python ../scripts/check-openapi.py --samples /tmp/openapi-samples.json --samples /tmp/openapi-backup-samples.json
+      - name: Test gallery descriptions and existing database upgrade
+        run: |
+          PGPASSWORD=ci createdb -h localhost -U postgres gallery_api
+          PGPASSWORD=ci createdb -h localhost -U postgres gallery_upgrade
+          PHOTOLY_TEST_DATABASE_URL=postgres://postgres:ci@localhost:5432/gallery_api go test ./internal/catalog -count=1
+          PHOTOLY_TEST_GALLERY_UPGRADE_DATABASE_URL=postgres://postgres:ci@localhost:5432/gallery_upgrade go test ./internal/migrations -run TestGalleryDescriptionUpgrade -count=1
+      - name: Test duplicate detection upgrade
+        run: |
+          PGPASSWORD=ci createdb -h localhost -U postgres duplicates_upgrade
+          PHOTOLY_TEST_DUPLICATES_UPGRADE_DATABASE_URL=postgres://postgres:ci@localhost:5432/duplicates_upgrade go test ./internal/migrations -run TestDuplicatesUpgrade -count=1
+      - name: Test bundled SMB crypto
+        run: go test -race ./internal/crypto/...
+        working-directory: photoly_server/third_party/go-smb2
+
+  backup-restore:
+    needs: changes
+    if: needs.changes.outputs.server == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Backup, restore, and crash recovery on isolated PostgreSQL
+        run: photoly_server/tests/backup/run.sh

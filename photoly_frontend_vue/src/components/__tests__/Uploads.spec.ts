@@ -263,9 +263,7 @@ it('dismisses failure alerts while retaining retryable history, then clears fini
     },
   ]
   server.use(
-    http.get(`${API}/uploads`, () =>
-      ok({ batches, total: batches.length, maxFileBytes: 1e6, failedCount }),
-    ),
+    http.get(`${API}/uploads`, () => ok({ batches, total: batches.length, failedCount })),
     http.post(`${API}/uploads/acknowledge-failures`, () => {
       failedCount = 0
       return ok(1)

@@ -260,8 +260,10 @@ func (s *Search) Capabilities(ctx context.Context, uid int64) (map[string]any, e
 	if err != nil {
 		return nil, err
 	}
-	var eligible bool
-	if err := s.pool.QueryRow(ctx, `SELECT ai_search_enabled FROM "user" WHERE user_id=$1`, uid).Scan(&eligible); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+	// eligible: this library gets indexed. searchAllowed: the admin lets this account search it.
+	// searchOn: the user's own switch.
+	var eligible, searchAllowed, searchOn bool
+	if err := s.pool.QueryRow(ctx, `SELECT ai_search_enabled, ai_search_enabled AND NOT 'search'=ANY(ai_denied), NOT ai_search_off FROM "user" WHERE user_id=$1`, uid).Scan(&eligible, &searchAllowed, &searchOn); err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return nil, err
 	}
 	var profile *profileRow
@@ -276,7 +278,7 @@ func (s *Search) Capabilities(ctx context.Context, uid int64) (map[string]any, e
 	}
 	var reason any
 	switch {
-	case !cfg.Bool("enabled") || !cfg.Bool("search_enabled"):
+	case !cfg.Bool("enabled"):
 		reason = "disabled"
 	case !eligible:
 		reason = "not_enabled_for_user"
@@ -309,7 +311,7 @@ func (s *Search) Capabilities(ctx context.Context, uid int64) (map[string]any, e
 	if err != nil {
 		return nil, err
 	}
-	return map[string]any{"enabled": eligible, "globalEnabled": cfg.Bool("enabled") && cfg.Bool("search_enabled"), "ready": ready, "reason": reason,
+	return map[string]any{"enabled": eligible, "searchAllowed": searchAllowed, "searchOn": searchOn, "globalEnabled": cfg.Bool("enabled"), "ready": ready, "reason": reason,
 		"profileId": profileID, "profile": profileDTO, "coverage": cov, "modalities": []string{"text", "image", "similar"},
 		"limits": map[string]any{"textCharacters": 512, "imageBytes": maxImageBytes, "imagePixels": 40_000_000, "topK": 100,
 			"videoBytes": maxVideoBytes(), "videoFrames": maxFrames, "videoExtractionSeconds": extractSeconds},
@@ -436,7 +438,7 @@ func (s *Search) Search(ctx context.Context, uid int64, in Query) (out map[strin
 	}
 	defer tx.Rollback(ctx)
 	var enabled bool
-	err = tx.QueryRow(ctx, `SELECT ai_search_enabled FROM "user" WHERE user_id=$1 FOR UPDATE`, uid).Scan(&enabled)
+	err = tx.QueryRow(ctx, `SELECT ai_search_enabled AND NOT 'search'=ANY(ai_denied) AND NOT ai_search_off FROM "user" WHERE user_id=$1 FOR UPDATE`, uid).Scan(&enabled)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return nil, err
 	}
@@ -460,7 +462,7 @@ func (s *Search) Search(ctx context.Context, uid int64, in Query) (out map[strin
 			return nil, fail("search_settings_changed", 409)
 		}
 	}
-	if !enabled || !cfg.Bool("enabled") || !cfg.Bool("search_enabled") {
+	if !enabled || !cfg.Bool("enabled") {
 		return nil, fail("ai_not_enabled", 403)
 	}
 	if cfg.Bool("maintenance") {
@@ -574,7 +576,7 @@ func (s *Search) Search(ctx context.Context, uid int64, in Query) (out map[strin
 	if err != nil {
 		return nil, err
 	}
-	if err = s.pool.QueryRow(ctx, `SELECT ai_search_enabled FROM "user" WHERE user_id=$1`, uid).Scan(&enabled); err != nil || !enabled || !cfg.Bool("enabled") {
+	if err = s.pool.QueryRow(ctx, `SELECT ai_search_enabled AND NOT 'search'=ANY(ai_denied) AND NOT ai_search_off FROM "user" WHERE user_id=$1`, uid).Scan(&enabled); err != nil || !enabled || !cfg.Bool("enabled") {
 		return nil, fail("ai_not_enabled", 403)
 	}
 	if cfg.Bool("maintenance") || !cfg.isPID("search_profile_id", pid) {

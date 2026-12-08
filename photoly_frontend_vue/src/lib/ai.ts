@@ -15,6 +15,7 @@ export interface Coverage {
 export type Placement = 'server' | 'browser'
 export type PlacementSetting = Placement | 'user'
 export type AiModelKind = 'image' | 'text'
+export type ServerModelKind = AiModelKind | 'people'
 export type BrowserTextModel = 'small' | 'full'
 /** Effective placement per model for this user. */
 export interface PlacementInfo {
@@ -46,6 +47,10 @@ export interface AiCapabilities {
   browser?: BrowserModelInfo
   similarityThreshold: number | null
   enabled: boolean
+  /** An admin can deny search while other AI features keep the library indexed. */
+  searchAllowed?: boolean
+  /** The user's own AI search switch. */
+  searchOn?: boolean
   globalEnabled: boolean
   ready: boolean
   reason: string | null
@@ -87,14 +92,12 @@ export interface AiSettings {
   similarity_threshold: number | null
   generation: number
   enabled: boolean
-  search_enabled: boolean
   ai_initialized: boolean
   managed_lifecycle: boolean
   lifecycle_id: number
   ram_policy: 'percent' | 'free'
   ram_max_percent: number
-  new_user_default: boolean
-  smart_tag_enabled: boolean
+  placement_people?: PlacementSetting
   maintenance: boolean
   search_profile_id: number | null
   building_profile_id: number | null
@@ -253,7 +256,7 @@ export interface AiWorker {
   memoryMB?: number
   restartedAt?: string | null
   restartReason?: string | null
-  models?: Partial<Record<AiModelKind, WorkerModel>>
+  models?: Partial<Record<ServerModelKind, WorkerModel>>
   /** Memory the Photoly process itself holds. */
   appMemoryMB?: number
 }
@@ -322,6 +325,7 @@ const messages: Record<string, string> = {
   invalid_cursor: 'These recommendations are no longer available. Reload to continue.',
   disabled: 'AI search is disabled by the administrator.',
   not_enabled_for_user: 'AI search is not enabled for your account.',
+  search_off: 'AI search is turned off. You can turn it on in your account settings.',
   ai_not_enabled: 'AI search is not enabled for this account.',
   maintenance: 'AI search is temporarily unavailable during model maintenance.',
   no_active_profile: 'No search index has been activated yet.',

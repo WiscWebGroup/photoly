@@ -30,7 +30,10 @@ test('bulk uploads survive closing the panel, navigation, and history reload', a
   await expect(
     page.getByRole('dialog').getByRole('heading', { name: 'Uploads', exact: true }),
   ).toBeVisible()
-  await page.getByRole('dialog').getByRole('button', { name: 'Close', exact: true }).click()
+  await page
+    .locator('[data-activity-panel="uploads"]')
+    .getByRole('button', { name: 'Close', exact: true })
+    .click()
   await page
     .getByRole('link', { name: /Search/ })
     .last()
@@ -73,7 +76,13 @@ test('admin can edit the default group and a personal storage override', async (
   const calls = await mockApi(page, {
     '/admin/isAdmin': ok(true),
     '/admin/getUsers': () => ok({ users: [user], total: 1 }),
-    '/admin/ai/users': ok([{ userId: 2, enabled: false }]),
+    '/admin/ai/users': ok([
+      {
+        userId: 2,
+        enabled: false,
+        features: { search: false, people: false, devices: false, trips: false },
+      },
+    ]),
     '/admin/user-groups': () => ok(groups),
     '/admin/user-groups/1': ({ body }) => {
       groups[0]!.maxStorageBytes = (body as { maxStorageBytes: number }).maxStorageBytes

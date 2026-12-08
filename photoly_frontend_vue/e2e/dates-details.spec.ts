@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test'
-import { mockApi, signIn, ok, photo } from './mockApi'
+import { mockApi, signIn, ok, photo, openDetails } from './mockApi'
 
 const summary = {
   nsId: 5,
@@ -53,11 +53,13 @@ test('Dates groups, lazy paging, calendar jump, viewer folder link and URL persi
   })
   await page.goto('/home/DatesPart')
   await expect(page.getByRole('heading', { name: 'Dates', exact: true })).toBeVisible()
+  // The floating calendar covers month headers on narrow screens.
+  await page.getByRole('button', { name: 'Hide photo calendar' }).click()
+  await page.getByRole('button', { name: /^June 2025,/ }).click()
   await expect(page.locator('[data-photo-id="2"]')).toBeVisible()
   expect(
     calls.filter((c) => c.path === '/photo/getByDate').every((c) => c.query.day === '2025-06-01'),
   ).toBeTruthy()
-  await page.getByRole('button', { name: 'Hide photo calendar' }).click()
   await page.locator('[data-date-page="2025-06-01:1"]').scrollIntoViewIfNeeded()
   await expect(page.locator('[data-photo-id="102"]')).toBeVisible()
   expect(
@@ -78,6 +80,7 @@ test('Dates groups, lazy paging, calendar jump, viewer folder link and URL persi
   await page.getByRole('button', { name: 'Hide photo calendar' }).click()
   await page.getByRole('button', { name: 'Oldest', exact: true }).click()
   await expect(page).toHaveURL(/order=oldest/)
+  await page.getByRole('button', { name: 'January 2020, 1 photo', exact: true }).click()
   await expect(page.locator('[data-photo-id="1"]')).toBeVisible()
   await page.reload()
   await expect(page.getByRole('button', { name: 'Oldest', exact: true })).toHaveAttribute(
@@ -85,14 +88,12 @@ test('Dates groups, lazy paging, calendar jump, viewer folder link and URL persi
     'true',
   )
   await expect(page.getByRole('button', { name: 'Show photo calendar' })).toBeVisible()
+  await page.getByRole('button', { name: 'January 2020, 1 photo', exact: true }).click()
   await expect(page.locator('[data-photo-id="1"]')).toBeVisible()
   await page.locator('[data-photo-id="1"]').click()
-  const details = page
-    .getByRole('button', { name: /^(Details|Show details)$/ })
-    .filter({ visible: true })
-  if (await details.count()) await details.first().click()
-  await expect(page.getByRole('link', { name: 'Open folder', exact: true })).toBeVisible()
-  await page.getByRole('link', { name: 'Open folder', exact: true }).click()
+  await openDetails(page)
+  // Folder navigation is a button so unsaved notes can be confirmed before leaving.
+  await page.getByRole('button', { name: 'Open folder', exact: true }).click()
   await expect(page).toHaveURL(/HomePart\?folder=1/)
   expect(errors).toEqual([])
 })
@@ -153,6 +154,8 @@ test('Dates and folder Details offer retry after a failed request', async ({ pag
   })
   await page.goto('/home/DatesPart')
   await page.getByRole('button', { name: 'Retry', exact: true }).click()
+  await page.getByRole('button', { name: 'Hide photo calendar' }).click()
+  await page.getByRole('button', { name: /^January 2024,/ }).click()
   await expect(page.locator('[data-photo-id="1"]')).toBeVisible()
   await page.goto('/home/HomePart')
   await page.locator('[data-folder-id="5"]').click({ button: 'right' })
@@ -183,6 +186,7 @@ test('large libraries fetch only visited dates and keep rendered pages bounded',
     },
   })
   await page.goto('/home/DatesPart')
+  await page.getByRole('button', { name: /^December 2025,/ }).click()
   await expect(page.locator('[data-photo-id]').first()).toBeVisible()
   expect(
     calls.filter((c) => c.path === '/photo/getByDate').every((c) => c.query.day === '2025-12-15'),

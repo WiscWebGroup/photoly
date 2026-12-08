@@ -47,6 +47,7 @@ jobs:
           cache: pnpm
           cache-dependency-path: photoly_frontend_vue/pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
+      - run: node --test scripts/licenses.test.mjs scripts/license-materials.test.mjs
       - run: pnpm lint
       - run: pnpm typecheck
       - run: pnpm test:coverage
@@ -67,14 +68,20 @@ jobs:
           cache: pnpm
           cache-dependency-path: photoly_frontend_vue/pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
+      - run: pnpm run licenses
       - run: pnpm exec playwright install --with-deps chromium webkit
-      - run: pnpm test:e2e
-      - name: Check editor and dialogs with the Docker API prefix
-        run: pnpm exec playwright test e2e/editor.spec.ts e2e/dialog-overflow.spec.ts
+      # Reloading during mocked cross-origin polling can emit a WebKit CORS error.
+      # Run all Dates tests below against the production same-origin proxy instead.
+      # Linux WebKit uses GTK under Xvfb for reliable WebGL presentation.
+      - run: xvfb-run -a pnpm test:e2e --grep-invert dates-details.spec.ts
+      - name: Check editor, dialogs, gallery and Dates with the Docker API prefix
+        run: xvfb-run -a pnpm exec playwright test e2e/editor.spec.ts e2e/dialog-overflow.spec.ts e2e/gallery-description.spec.ts e2e/dates-details.spec.ts
         env:
           VITE_APP_BASE_URL: /api
       - uses: actions/upload-artifact@v7
         if: failure()
         with:
           name: playwright-report
-          path: photoly_frontend_vue/playwright-report
+          path: |
+            photoly_frontend_vue/playwright-report
+            photoly_frontend_vue/test-results

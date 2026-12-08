@@ -8,6 +8,7 @@ import (
 	"errors"
 	"math"
 	"os"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -48,7 +49,7 @@ func (s *Scheduler) serverDemand(ctx context.Context, cfg Settings) (map[string]
 			var v bool
 			// kind is a fixed column name, never user input.
 			err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM "user" u LEFT JOIN user_ai_preference p ON p.user_id=u.user_id
-				WHERE u.ai_search_enabled AND COALESCE(p.`+kind+`, 'server')='server')`).Scan(&v)
+				WHERE u.ai_search_enabled AND COALESCE(p.`+kind+`, 'browser')='server')`).Scan(&v)
 			if err != nil {
 				return nil, err
 			}
@@ -146,7 +147,7 @@ func (s *Scheduler) reconcile(ctx context.Context, tx pgx.Tx) error {
 		seen[*pid] = true
 		for _, uid := range users {
 			prow, err := tx.Query(ctx, `SELECT p.photo_id FROM photo p LEFT JOIN photo_embedding_state s ON s.photo_id=p.photo_id AND s.profile_id=$2
-				WHERE p.user_id=$1 AND (s.state_id IS NULL OR s.content_version<>p.content_version
+				WHERE p.user_id=$1 AND photo_visible(p.storage_id, p.user_id) AND (s.state_id IS NULL OR s.content_version<>p.content_version
 					OR (lower(p.format)=ANY($3) AND (s.sampling_version IS NULL OR s.sampling_version<>$4))
 					OR (s.status='pending' AND NOT EXISTS (SELECT 1 FROM ai_job j WHERE j.photo_id=p.photo_id AND j.profile_id=$2
 						AND j.content_version=p.content_version AND j.status IN ('queued','running'))))
@@ -316,7 +317,7 @@ func (s *Scheduler) operate(ctx context.Context, t *Task) error {
 			sql += `JOIN photo_embedding_state s ON s.photo_id=p.photo_id AND s.profile_id=$2 AND s.status='failed' `
 			args = append(args, *t.ProfileID)
 		}
-		rows, err := tx.Query(ctx, sql+`WHERE u.ai_search_enabled AND p.photo_id>$1 ORDER BY p.photo_id LIMIT 100`, args...)
+		rows, err := tx.Query(ctx, sql+`WHERE u.ai_search_enabled AND photo_visible(p.storage_id, p.user_id) AND p.photo_id>$1 ORDER BY p.photo_id LIMIT 100`, args...)
 		if err != nil {
 			return err
 		}
@@ -636,7 +637,7 @@ func (s *Scheduler) tick(ctx context.Context) error {
 		return nil
 	}
 	if _, err := s.smart.Tick(ctx); err != nil {
-		logf("Smart Tag batch failed: %v", err)
+		logf("Smart Organization batch failed: %v", err)
 	}
 	observed := s.rt.Status()
 	res, _ := observed["resources"].(map[string]any)
@@ -815,8 +816,10 @@ func (s *Scheduler) maintenanceTick(ctx context.Context) error {
 	}
 	name, frame := "ix_embedding_profile_"+itoa(int(pid))+"_hnsw", "ix_video_frame_profile_"+itoa(int(pid))+"_hnsw"
 	hbCtx, cancel := context.WithCancel(ctx)
-	defer cancel()
+	heartbeatDone := make(chan struct{})
+	defer func() { cancel(); <-heartbeatDone }()
 	go func() {
+		defer close(heartbeatDone)
 		for {
 			select {
 			case <-hbCtx.Done():
@@ -946,9 +949,12 @@ func (s *Scheduler) maintenanceTick(ctx context.Context) error {
 }
 
 // Start runs the scheduler and maintenance loops until ctx ends.
-func (s *Scheduler) Start(ctx context.Context) {
+func (s *Scheduler) Start(ctx context.Context) func() {
+	var wg sync.WaitGroup
 	loop := func(name string, every time.Duration, fn func(context.Context) error) {
+		wg.Add(1)
 		go func() {
+			defer wg.Done()
 			for ctx.Err() == nil {
 				if err := fn(ctx); err != nil && ctx.Err() == nil {
 					logf("ai %s cycle failed: %v", name, err)
@@ -965,6 +971,7 @@ func (s *Scheduler) Start(ctx context.Context) {
 	loop("runtime", time.Second, runtimeScheduler.runtimeTick)
 	loop("scheduler", 2*time.Second, s.tick)
 	loop("maintenance", 3*time.Second, s.maintenanceTick)
+	return wg.Wait
 }
 
 // ddlExecer is the DDL connection: the migrator role owns the tables, the app role cannot index them.

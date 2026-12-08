@@ -165,11 +165,13 @@ let timer: ReturnType<typeof setTimeout> | undefined
 let run = 0
 watch([rotated, crop, limitOn, maxBytes, encoding], () => {
   clearTimeout(timer)
+  // Invalidate now, not when the timer fires, so an encode still running for the old
+  // settings can't land after the user has changed them.
+  const id = ++run
   estimate.value = undefined
   if (!rotated.value || unchanged.value || limitInvalid.value) return (estimating.value = false)
   estimating.value = true
   timer = setTimeout(async () => {
-    const id = ++run
     try {
       const result = await build()
       if (id === run) estimate.value = result
@@ -292,13 +294,13 @@ async function rename() {
   const photoName = renameTo.value.trim()
   if (!photoName) return toast.warning('Image name cannot be empty!')
   try {
-    await call({
+    const updated = await call<{ photoName: string }>({
       method: 'post',
       url: '/photo/update',
       data: { photoId: props.photo.photoId, photoName },
     })
     toast.success('Photo name changed!')
-    emit('renamed', photoName)
+    emit('renamed', updated.photoName)
   } catch {
     toast.error('change name Response Error!')
   }

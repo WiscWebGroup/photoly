@@ -9,6 +9,9 @@ import (
 	"strings"
 	"time"
 
+	dbpkg "github.com/WiscWebGroup/photoly/photoly_server/internal/db"
+	dbgen "github.com/WiscWebGroup/photoly/photoly_server/internal/db/gen"
+	"github.com/WiscWebGroup/photoly/photoly_server/internal/storage"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -34,18 +37,34 @@ type Photo struct {
 	UploadDate     *time.Time
 	Format         string
 	NsID           *int64
-	Visibility     *int32
+	Visibility     *int64
 	Token          string
 	UUID           string
 	UserID         int64
-	ContentVersion int32
+	ContentVersion int64
+	SourceID       int64
 }
 
-const photoCols = `p.photo_id, p.photo_name, p.upload_date, coalesce(p.format,''), p.ns_id, p.visibility, coalesce(p.token,''), coalesce(p.photo_uuid,''), coalesce(p.user_id,0), p.content_version`
+const photoCols = `p.photo_id, p.photo_name, p.upload_date, coalesce(p.format,''), p.ns_id, p.visibility, coalesce(p.token,''), coalesce(p.photo_uuid,''), coalesce(p.user_id,0), p.content_version, p.source_id`
 
+// photoFromRow adapts a photo table row; NULL text/owner columns read as their zero value.
+func photoFromRow(r dbgen.Photo) *Photo {
+	return &Photo{ID: r.PhotoID, Name: r.PhotoName, UploadDate: r.UploadDate, Format: deref(r.Format), NsID: r.NsID, Visibility: r.Visibility,
+		Token: deref(r.Token), UUID: deref(r.PhotoUuid), UserID: deref(r.UserID), ContentVersion: r.ContentVersion, SourceID: r.SourceID}
+}
+
+func deref[T any](p *T) T {
+	var z T
+	if p == nil {
+		return z
+	}
+	return *p
+}
+
+// scanPhoto reads photoCols; only the hand-built queries (ByDate, SearchSmart) still need it.
 func scanPhoto(row pgx.Row) (*Photo, error) {
 	var p Photo
-	if err := row.Scan(&p.ID, &p.Name, &p.UploadDate, &p.Format, &p.NsID, &p.Visibility, &p.Token, &p.UUID, &p.UserID, &p.ContentVersion); err != nil {
+	if err := row.Scan(&p.ID, &p.Name, &p.UploadDate, &p.Format, &p.NsID, &p.Visibility, &p.Token, &p.UUID, &p.UserID, &p.ContentVersion, &p.SourceID); err != nil {
 		return nil, err
 	}
 	return &p, nil
@@ -58,13 +77,6 @@ func nilInt(p *int64) any {
 	return *p
 }
 
-func nilInt32(p *int32) any {
-	if p == nil {
-		return nil
-	}
-	return int64(*p)
-}
-
 func nilStr(p *string) any {
 	if p == nil {
 		return nil
@@ -75,18 +87,14 @@ func nilStr(p *string) any {
 // JSON is the legacy Photo projection (serialization.LEGACY_FIELDS['Photo']).
 func (p *Photo) JSON() map[string]any {
 	return map[string]any{"photoId": p.ID, "photoName": nilStr(p.Name), "uploadDate": optTime(p.UploadDate), "format": p.Format,
-		"nsId": nilInt(p.NsID), "visibility": nilInt32(p.Visibility), "token": p.Token, "photoUuid": p.UUID, "userId": p.UserID}
+		"nsId": nilInt(p.NsID), "visibility": nilInt(p.Visibility), "token": p.Token, "photoUuid": p.UUID, "userId": p.UserID, "sourceId": p.SourceID}
 }
-
-var tables = map[string][2]string{"photo": {"photo", "photo_id"}, "namespace": {"namespace", "ns_id"}, "gallery": {"gallery", "ga_id"}, "tag": {"tag", "tag_id"}}
 
 // Owned is BaseService.owned: the row must exist and belong to uid.
 func (s *Service) Owned(ctx context.Context, q DB, kind string, id, uid int64, failure any, code int) error {
-	t := tables[kind]
 	if id > 0 && inInt32(id) {
-		var owner *int64
-		err := q.QueryRow(ctx, `SELECT user_id FROM `+t[0]+` WHERE `+t[1]+`=$1`, id).Scan(&owner)
-		if err == nil && owner != nil && *owner == uid {
+		owner, err := dbpkg.Owner(ctx, q, kind, id)
+		if err == nil && owner == uid {
 			return nil
 		}
 		if err != nil && err != pgx.ErrNoRows {
@@ -99,9 +107,9 @@ func (s *Service) Owned(ctx context.Context, q DB, kind string, id, uid int64, f
 // OwnedPhoto loads an owned photo, failing like BaseService.owned.
 func (s *Service) OwnedPhoto(ctx context.Context, q DB, id, uid int64, failure any, code int) (*Photo, error) {
 	if id > 0 && inInt32(id) {
-		p, err := scanPhoto(q.QueryRow(ctx, `SELECT `+photoCols+` FROM photo p WHERE p.photo_id=$1`, id))
-		if err == nil && p.UserID == uid {
-			return p, nil
+		r, err := dbgen.New(q).GetPhoto(ctx, id)
+		if err == nil && deref(r.UserID) == uid {
+			return photoFromRow(r), nil
 		}
 		if err != nil && err != pgx.ErrNoRows {
 			return nil, err
@@ -119,7 +127,9 @@ type Prepared struct {
 	Preview   string
 }
 
-func suffixOf(path string) string { return strings.ToLower(strings.TrimPrefix(filepath.Ext(path), ".")) }
+func suffixOf(path string) string {
+	return strings.ToLower(strings.TrimPrefix(filepath.Ext(path), "."))
+}
 
 // Prepare is PhotoService.prepare: inspect metadata and build previews in work.
 func (s *Service) Prepare(ctx context.Context, path, work string) (*Prepared, error) {
@@ -131,6 +141,9 @@ func (s *Service) Prepare(ctx context.Context, path, work string) (*Prepared, er
 	p.Decodable = true
 	animated, err := ImageInfo(ctx, path)
 	if err != nil {
+		if b, ok := BizOf(err); ok && b.Value == "image_too_many_pixels" {
+			return s.prepareLargeImage(ctx, path, work, p)
+		}
 		return nil, err
 	}
 	p.Animated = animated
@@ -165,20 +178,69 @@ func (s *Service) InstallOne(ctx context.Context, tx pgx.Tx, f *Files, u UserRow
 	if !suffixRE.MatchString(suffix) {
 		return nil, Bad()
 	}
-	vis := int32(0)
+	vis := int64(0)
 	if v, ok := visibility.(int64); ok && v >= 0 && v <= 2 {
-		vis = int32(v)
+		vis = v
 	}
 	p := &Photo{Name: &stem, Format: suffix, NsID: &nsID, Visibility: &vis, Token: NewUUID(), UUID: NewUUID(), UserID: u.ID, ContentVersion: 1}
 	now := s.Now()
 	p.UploadDate = &now
-	path, err := s.MediaPath(u.UUID, p.UUID, suffix, false)
+	filename, err := storage.AvailableName(ctx, tx, s.Root, nsID, filename, 0, 0)
 	if err != nil {
 		return nil, err
 	}
-	sha, err := f.Install(content, path)
+	stem = strings.TrimSuffix(filename, filepath.Ext(filename))
+	p.Name = &stem
+	q := dbgen.New(tx)
+	p.ID, err = q.InsertPhoto(ctx, dbgen.InsertPhotoParams{PhotoName: stem, UploadDate: now, Format: suffix, NsID: nsID, Visibility: vis,
+		Token: p.Token, PhotoUuid: p.UUID, UserID: u.ID, ContentSha256: ""})
 	if err != nil {
 		return nil, err
+	}
+	if err = tx.QueryRow(ctx, `SELECT source_id FROM photo WHERE photo_id=$1`, p.ID).Scan(&p.SourceID); err != nil {
+		return nil, err
+	}
+	if err = storage.CreateAssets(ctx, tx, s.Root, p.ID, p.UUID, filename, suffix, nsID); err != nil {
+		return nil, err
+	}
+	path, err := s.MediaPath(ctx, tx, u.UUID, p.UUID, suffix, false)
+	if err != nil {
+		return nil, err
+	}
+	dir, source, err := storage.Folder(ctx, tx, s.Root, nsID)
+	if err != nil {
+		return nil, err
+	}
+	var next func() (string, error)
+	if source.Kind == "local" {
+		next = func() (string, error) {
+			name, err := storage.AvailableName(ctx, tx, s.Root, nsID, filename, p.ID, 0)
+			if err != nil {
+				return "", err
+			}
+			return filepath.Join(dir, name), nil
+		}
+	}
+	sha, actual, err := f.InstallUnique(content, path, next)
+	if err != nil {
+		return nil, err
+	}
+	if actual != path {
+		path = actual
+		filename = filepath.Base(actual)
+		stem = strings.TrimSuffix(filename, filepath.Ext(filename))
+		p.Name = &stem
+		if _, err = tx.Exec(ctx, `UPDATE photo SET file_name=$2,photo_name=$3 WHERE photo_id=$1`, p.ID, filename, stem); err != nil {
+			return nil, err
+		}
+		if _, err = tx.Exec(ctx, `UPDATE media_asset SET filename=$2,display_name=$2 WHERE photo_id=$1 AND role='original'`, p.ID, filename); err != nil {
+			return nil, err
+		}
+	}
+	if fi, e := os.Lstat(path); e == nil {
+		if _, e = tx.Exec(ctx, `UPDATE photo SET fs_identity=$2,fs_size=$3,fs_mtime=$4 WHERE photo_id=$1`, p.ID, storage.Identity(fi), fi.Size(), fi.ModTime().UnixNano()); e != nil {
+			return nil, e
+		}
 	}
 	if prepared == nil {
 		prepared, err = s.Prepare(ctx, path, f.Work())
@@ -190,7 +252,7 @@ func (s *Service) InstallOne(ctx context.Context, tx pgx.Tx, f *Files, u UserRow
 		}
 	}
 	if prepared.Thumbnail != "" {
-		tp, err := s.MediaPath(u.UUID, p.UUID, suffix, true)
+		tp, err := s.MediaPath(ctx, tx, u.UUID, p.UUID, suffix, true)
 		if err != nil {
 			return nil, err
 		}
@@ -198,15 +260,13 @@ func (s *Service) InstallOne(ctx context.Context, tx pgx.Tx, f *Files, u UserRow
 			return nil, err
 		}
 	}
-	err = tx.QueryRow(ctx, `INSERT INTO photo (photo_name, upload_date, format, ns_id, visibility, token, photo_uuid, user_id, content_version, content_sha256)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,1,$9) RETURNING photo_id`, stem, now, suffix, nsID, vis, p.Token, p.UUID, u.ID, sha).Scan(&p.ID)
-	if err != nil {
+	if _, err = tx.Exec(ctx, `UPDATE photo SET content_sha256=$2 WHERE photo_id=$1`, p.ID, sha); err != nil {
 		return nil, err
 	}
 	if DecodableFormats[strings.ToLower(suffix)] {
 		hasPreview := false
-		if l := strings.ToLower(suffix); (l == "heic" || l == "heif") && prepared.Preview != "" {
-			ap, err := s.AssetPath(u.UUID, p.UUID, "preview")
+		if prepared.Preview != "" {
+			ap, err := s.AssetPath(ctx, tx, u.UUID, p.UUID, "preview")
 			if err != nil {
 				return nil, err
 			}
@@ -215,14 +275,13 @@ func (s *Service) InstallOne(ctx context.Context, tx pgx.Tx, f *Files, u UserRow
 			}
 			hasPreview = true
 		}
-		if _, err = tx.Exec(ctx, `INSERT INTO photo_media (photo_id, animated, has_preview, live) VALUES ($1,$2,$3,false)`, p.ID, prepared.Animated, hasPreview); err != nil {
+		if err = q.InsertPhotoMedia(ctx, dbgen.InsertPhotoMediaParams{PhotoID: p.ID, Animated: prepared.Animated, HasPreview: hasPreview}); err != nil {
 			return nil, err
 		}
 	}
 	e := ExtraFrom(prepared.Meta)
-	if _, err = tx.Exec(ctx, `INSERT INTO photo_extra (f_photo_id, extra_photo_gps_lat, extra_photo_gps_lon, extra_photo_camera, extra_photo_lens,
-		extra_photo_aperture, extra_photo_focal, extra_photo_iso, extra_photo_shutter_sec, extra_photo_taken_date) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
-		p.ID, e.Lat, e.Lon, e.Camera, e.Lens, e.Aperture, e.Focal, e.ISO, e.Shut, e.Taken); err != nil {
+	if err = q.InsertPhotoExtra(ctx, dbgen.InsertPhotoExtraParams{FPhotoID: p.ID, GpsLat: e.Lat, GpsLon: e.Lon, Camera: e.Camera, Lens: e.Lens,
+		Aperture: e.Aperture, Focal: e.Focal, Iso: e.ISO, ShutterSec: e.Shut, TakenDate: e.Taken}); err != nil {
 		return nil, err
 	}
 	if Hooks.PhotoChanged != nil {
@@ -236,8 +295,15 @@ func (s *Service) InstallOne(ctx context.Context, tx pgx.Tx, f *Files, u UserRow
 // removeAssets deletes preview/live files and the photo_media row; returns files removed.
 func (s *Service) removeAssets(ctx context.Context, tx pgx.Tx, f *Files, userUUID string, p *Photo) (int, error) {
 	n := 0
+	live, err := dbgen.New(tx).GetPhotoLive(ctx, p.ID)
+	if err != nil && err != pgx.ErrNoRows {
+		return 0, err
+	}
 	for _, role := range assetRoles {
-		ap, err := s.AssetPath(userUUID, p.UUID, role)
+		if role == "live_original" && !live {
+			continue
+		}
+		ap, err := s.AssetPath(ctx, tx, userUUID, p.UUID, role)
 		if err != nil {
 			return 0, err
 		}
@@ -247,17 +313,19 @@ func (s *Service) removeAssets(ctx context.Context, tx pgx.Tx, f *Files, userUUI
 		}
 		n += c
 	}
-	_, err := tx.Exec(ctx, `DELETE FROM photo_media WHERE photo_id=$1`, p.ID)
-	return n, err
+	return n, dbgen.New(tx).DeletePhotoMedia(ctx, p.ID)
 }
 
 // DeleteRecord removes the photo's files and rows (PhotoService.delete_record).
 func (s *Service) DeleteRecord(ctx context.Context, tx pgx.Tx, f *Files, u UserRow, p *Photo) error {
+	if e := storage.LockPhoto(ctx, tx, p.ID); e != nil {
+		return e
+	}
 	if _, err := s.removeAssets(ctx, tx, f, u.UUID, p); err != nil {
 		return err
 	}
 	for _, thumb := range []bool{false, true} {
-		path, err := s.MediaPath(u.UUID, p.UUID, p.Format, thumb)
+		path, err := s.MediaPath(ctx, tx, u.UUID, p.UUID, p.Format, thumb)
 		if err != nil {
 			return err
 		}
@@ -265,8 +333,7 @@ func (s *Service) DeleteRecord(ctx context.Context, tx pgx.Tx, f *Files, u UserR
 			return err
 		}
 	}
-	_, err := tx.Exec(ctx, `DELETE FROM photo WHERE photo_id=$1`, p.ID)
-	return err
+	return dbgen.New(tx).DeletePhoto(ctx, p.ID)
 }
 
 // Replace swaps an owned image's content in place (PhotoService.replace).
@@ -288,10 +355,9 @@ func (s *Service) Replace(ctx context.Context, uid, photoID int64, filename stri
 		if !EditableFormats[strings.ToLower(p.Format)] {
 			return Bad()
 		}
-		var hasPreview bool
-		_ = tx.QueryRow(ctx, `SELECT has_preview FROM photo_media WHERE photo_id=$1`, p.ID).Scan(&hasPreview)
-		if hasPreview {
-			ap, err := s.AssetPath(u.UUID, p.UUID, "preview")
+		q := dbgen.New(tx)
+		if hasPreview, _ := q.GetPhotoHasPreview(ctx, p.ID); hasPreview {
+			ap, err := s.AssetPath(ctx, tx, u.UUID, p.UUID, "preview")
 			if err != nil {
 				return err
 			}
@@ -300,7 +366,7 @@ func (s *Service) Replace(ctx context.Context, uid, photoID int64, filename stri
 			}
 		}
 		for _, thumb := range []bool{true, false} {
-			path, err := s.MediaPath(u.UUID, p.UUID, p.Format, thumb)
+			path, err := s.MediaPath(ctx, tx, u.UUID, p.UUID, p.Format, thumb)
 			if err != nil {
 				return err
 			}
@@ -308,7 +374,25 @@ func (s *Service) Replace(ctx context.Context, uid, photoID int64, filename stri
 				return err
 			}
 		}
-		path, err := s.MediaPath(u.UUID, p.UUID, suffix, false)
+		filename, err := storage.AvailableName(ctx, tx, s.Root, *p.NsID, deref(p.Name)+"."+suffix, p.ID, 0)
+		if err != nil {
+			return err
+		}
+		_, source, err := storage.Folder(ctx, tx, s.Root, *p.NsID)
+		if err != nil {
+			return err
+		}
+		originalName := filename
+		if source.Kind == "s3" {
+			originalName = "original." + suffix
+		}
+		if _, err = tx.Exec(ctx, `UPDATE photo SET file_name=$2,photo_name=$3 WHERE photo_id=$1`, p.ID, filename, strings.TrimSuffix(filename, filepath.Ext(filename))); err != nil {
+			return err
+		}
+		if _, err = tx.Exec(ctx, `UPDATE media_asset SET filename=CASE role WHEN 'original' THEN $2 ELSE $3 END WHERE photo_id=$1 AND role IN ('original','thumbnail')`, p.ID, originalName, "thumbnail."+suffix); err != nil {
+			return err
+		}
+		path, err := s.MediaPath(ctx, tx, u.UUID, p.UUID, suffix, false)
 		if err != nil {
 			return err
 		}
@@ -316,7 +400,7 @@ func (s *Service) Replace(ctx context.Context, uid, photoID int64, filename stri
 		if err != nil {
 			return err
 		}
-		if _, err = tx.Exec(ctx, `UPDATE photo SET format=$1, content_sha256=$2, content_version=content_version+1 WHERE photo_id=$3`, suffix, sha, p.ID); err != nil {
+		if err = q.ReplacePhotoContent(ctx, dbgen.ReplacePhotoContentParams{Format: suffix, ContentSha256: sha, PhotoID: p.ID}); err != nil {
 			return err
 		}
 		if Hooks.PhotoChanged != nil {
@@ -324,8 +408,11 @@ func (s *Service) Replace(ctx context.Context, uid, photoID int64, filename stri
 				return err
 			}
 		}
-		thumbPath, err := s.MediaPath(u.UUID, p.UUID, suffix, true)
+		thumbPath, err := s.MediaPath(ctx, tx, u.UUID, p.UUID, suffix, true)
 		if err != nil {
+			return err
+		}
+		if _, err = ImageInfo(ctx, path); err != nil {
 			return err
 		}
 		tmp := filepath.Join(f.Work(), NewUUID())
@@ -340,9 +427,7 @@ func (s *Service) Replace(ctx context.Context, uid, photoID int64, filename stri
 		if err != nil {
 			return err
 		}
-		_, err = tx.Exec(ctx, `INSERT INTO photo_media (photo_id, animated) VALUES ($1,$2)
-			ON CONFLICT (photo_id) DO UPDATE SET animated=EXCLUDED.animated, has_preview=false`, p.ID, animated)
-		return err
+		return q.UpsertPhotoMediaAnimated(ctx, dbgen.UpsertPhotoMediaAnimatedParams{PhotoID: p.ID, Animated: animated})
 	})
 	if err != nil {
 		return 0, err

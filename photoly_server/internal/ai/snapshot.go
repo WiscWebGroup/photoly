@@ -9,30 +9,26 @@ import (
 	"encoding/hex"
 	"errors"
 	"io"
-	"os"
-	"path/filepath"
-	"strings"
 
+	"github.com/WiscWebGroup/photoly/photoly_server/internal/storage"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-func mediaPath(root, userUUID, photoUUID, format string) (string, error) {
-	name := photoUUID + "." + format
-	for _, part := range []string{userUUID, name} {
-		if part == "" || part == "." || part == ".." || strings.ContainsAny(part, "/\\\x00") {
-			return "", fail("image_missing", 404)
-		}
-	}
-	return filepath.Join(root, userUUID, name), nil
-}
+// Stored photos have no upload size limit; decodeRGB's pixel guard bounds decoding, so
+// this cap only stops a pathological file from being buffered whole.
+// ponytail: whole-file buffer, stream into the decoder if memory matters.
+const maxStoredImageBytes = 256 << 20
 
-func readBounded(r io.Reader) ([]byte, error) {
-	data, err := io.ReadAll(io.LimitReader(r, maxImageBytes+1))
+// readBounded caps client uploads at the advertised maxImageBytes.
+func readBounded(r io.Reader) ([]byte, error) { return readLimit(r, maxImageBytes) }
+
+func readLimit(r io.Reader, limit int64) ([]byte, error) {
+	data, err := io.ReadAll(io.LimitReader(r, limit+1))
 	if err != nil {
 		return nil, err
 	}
-	if len(data) > maxImageBytes {
+	if int64(len(data)) > limit {
 		return nil, fail("image_too_large", 413)
 	}
 	if len(data) == 0 {
@@ -62,7 +58,7 @@ func snapshotPhoto(ctx context.Context, pool *pgxpool.Pool, root string, photoID
 		return nil, err
 	}
 	var enabled bool
-	if err = tx.QueryRow(ctx, `SELECT ai_search_enabled, uuid FROM "user" WHERE user_id=$1 FOR UPDATE`, owner).Scan(&enabled, &ownerUUID); err != nil {
+	if err = tx.QueryRow(ctx, `SELECT ai_search_enabled, uuid FROM "user" WHERE user_id=$1 FOR KEY SHARE`, owner).Scan(&enabled, &ownerUUID); err != nil {
 		return nil, fail("stale_content", 409)
 	}
 	if err = tx.QueryRow(ctx, `SELECT content_version, content_sha256 FROM photo WHERE photo_id=$1`, photoID).Scan(&cv, &sha); err != nil {
@@ -71,20 +67,35 @@ func snapshotPhoto(ctx context.Context, pool *pgxpool.Pool, root string, photoID
 	if !enabled || (version != nil && cv != *version) {
 		return nil, fail("stale_content", 409)
 	}
-	path, err := mediaPath(root, ownerUUID, photoUUID, format)
+	path, err := storage.Resolve(ctx, tx, root, ownerUUID, photoUUID, "original")
 	if err != nil {
 		return nil, err
 	}
-	f, err := os.Open(path)
+	previewPath := ""
+	var hasPreview bool
+	if err = tx.QueryRow(ctx, `SELECT coalesce((SELECT has_preview FROM photo_media WHERE photo_id=$1),false)`, photoID).Scan(&hasPreview); err != nil {
+		return nil, err
+	}
+	if hasPreview && !isVideo(format) {
+		previewPath, err = storage.Resolve(ctx, tx, root, ownerUUID, photoUUID, "preview")
+		if err != nil {
+			return nil, err
+		}
+	}
+	// Release database locks before any remote read. Content hashes and the
+	// consumer's version fence reject a replacement racing this snapshot.
+	if err = tx.Commit(ctx); err != nil {
+		return nil, err
+	}
+	if err = storage.FetchError(ctx, path); err != nil {
+		return nil, fail("image_missing", 404)
+	}
+	f, err := storage.OpenFile(path)
 	if err != nil {
 		return nil, fail("image_missing", 404)
 	}
 	defer f.Close()
-	// Writers replace immutable inodes while holding the same user lock; the open
-	// descriptor stays valid across a later rename or delete.
-	if err = tx.Commit(ctx); err != nil {
-		return nil, err
-	}
+
 	snap := &Snapshot{UserID: int64(owner), Version: cv}
 	expected := ""
 	if sha != nil {
@@ -94,13 +105,35 @@ func snapshotPhoto(ctx context.Context, pool *pgxpool.Pool, root string, photoID
 		snap.Hash, snap.Frames, err = snapshotVideo(ctx, f, expected)
 		return snap, err
 	}
-	data, err := readBounded(f)
-	if err != nil {
-		return nil, err
+	if previewPath != "" {
+		hash := sha256.New()
+		if _, err = io.Copy(hash, f); err != nil {
+			return nil, err
+		}
+		snap.Hash = hex.EncodeToString(hash.Sum(nil))
+	} else {
+		data, e := readLimit(f, maxStoredImageBytes)
+		if e != nil {
+			return nil, e
+		}
+		snap.Data, snap.Hash = data, sha256hex(data)
 	}
-	snap.Data, snap.Hash = data, sha256hex(data)
 	if expected != "" && snap.Hash != expected {
 		return nil, fail("content_hash_mismatch", 409)
+	}
+	if previewPath != "" {
+		if err = storage.FetchError(ctx, previewPath); err != nil {
+			return nil, fail("image_missing", 404)
+		}
+		preview, e := storage.OpenFile(previewPath)
+		if e != nil {
+			return nil, fail("image_missing", 404)
+		}
+		snap.Data, err = readLimit(preview, maxStoredImageBytes)
+		preview.Close()
+		if err != nil {
+			return nil, err
+		}
 	}
 	return snap, nil
 }

@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/WiscWebGroup/photoly/photoly_server/internal/app"
+	"github.com/WiscWebGroup/photoly/photoly_server/internal/resources"
 	"github.com/WiscWebGroup/photoly/photoly_server/internal/uploads"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -100,9 +101,33 @@ func queryMap(r *http.Request) map[string]string {
 // Register mounts the AI routes, starts the runtime, scheduler and maintenance loops, and refuses
 // to start while a Qwen profile is active.
 func Register(a *app.App) {
-	ctx := context.Background()
+	ctx := a.Context
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	must(CheckStartup(ctx, a.Pool))
 	rt := NewRuntime(a.Cfg.UploadFolder)
+	a.WorkerRSS = func() *int64 {
+		if !rt.wmu.TryLock() {
+			return nil
+		}
+		defer rt.wmu.Unlock()
+		zero := int64(0)
+		if rt.w == nil {
+			return &zero
+		}
+		if !rt.w.mu.TryLock() {
+			return nil
+		}
+		defer rt.w.mu.Unlock()
+		if rt.w.proc == nil || rt.w.client == nil || isClosed(rt.w.exited) {
+			return &zero
+		}
+		return resources.WorkerRSS(rt.w.proc.Pid)
+	}
+	people := &People{pool: a.Pool, root: a.Cfg.UploadFolder, rt: rt}
+	people.register(a)
+	waitPeople := people.start(ctx)
 	gaz, err := loadGazetteer()
 	must(err)
 	smart := &Smart{pool: a.Pool, root: a.Cfg.UploadFolder, gaz: gaz}
@@ -112,7 +137,8 @@ func Register(a *app.App) {
 	owner := newUUID()
 	sched := &Scheduler{pool: a.Pool, rt: rt, root: a.Cfg.UploadFolder, owner: owner}
 	sched.smart = &SmartSched{pool: a.Pool, root: a.Cfg.UploadFolder, owner: owner, gaz: gaz, appZone: env("TIMEZONE", "America/New_York")}
-	sched.Start(ctx)
+	waitScheduler := sched.Start(ctx)
+	a.OnClose = append(a.OnClose, func() { waitPeople(); waitScheduler(); rt.Shutdown() })
 
 	m := a.Mux
 	user := func(pattern string, fn func(r *http.Request, u app.User) (any, error)) {
@@ -194,6 +220,13 @@ func Register(a *app.App) {
 		if err != nil {
 			return nil, err
 		}
+		// {"search": bool} is the user's own AI search switch; it is sent on its own.
+		if on, ok := d["search"].(bool); ok && len(d) == 1 {
+			if _, err := a.Pool.Exec(r.Context(), `UPDATE "user" SET ai_search_off=$2 WHERE user_id=$1`, u.ID, !on); err != nil {
+				return nil, err
+			}
+			return userPlacement(r.Context(), a.Pool, u.ID, cfg)
+		}
 		for k, v := range d {
 			s, _ := v.(string)
 			if (k != "image" && k != "text") || (s != "server" && s != "browser") {
@@ -269,7 +302,11 @@ func Register(a *app.App) {
 		if err != nil {
 			return nil, err
 		}
-		return admin.SetUser(r.Context(), id, d["enabled"])
+		access := d["enabled"]
+		if features, ok := d["features"]; ok {
+			access = features
+		}
+		return admin.SetUser(r.Context(), id, access)
 	})
 	adm("GET /admin/ai/users", func(r *http.Request, u app.User) (any, error) {
 		var ids []int64

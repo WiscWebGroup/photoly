@@ -8,6 +8,7 @@ import {
   ChevronRight,
   Copy,
   Cpu,
+  HardDrive,
   Key,
   KeyRound,
   LogOut,
@@ -40,10 +41,14 @@ import {
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import PeopleSettings from '@/components/PeopleSettings.vue'
+import AiSearchSetting from '@/components/AiSearchSetting.vue'
 import SmartOrganizationSettings from '@/components/SmartOrganizationSettings.vue'
+import StorageSourcesSetting from '@/components/StorageSourcesSetting.vue'
 import AiDeviceSettings from '@/components/ai/AiDeviceSettings.vue'
 import { useBrowserAiStore } from '@/stores/browserAi'
 import AvatarCropper from '@/components/AvatarCropper.vue'
+import CredentialApiDocs from '@/components/CredentialApiDocs.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import PageHeader from '@/components/PageHeader.vue'
 import { useProfile } from '@/composables/useProfile'
@@ -68,13 +73,12 @@ const hasAiSettings = computed(() => !!browserAi.capabilities?.placement)
 const allSections = [
   { id: 'profile', label: 'Profile' },
   { id: 'password', label: 'Password' },
-  { id: 'smart', label: 'Smart Tag' },
+  { id: 'smart', label: 'Smart Organization' },
+  { id: 'storage', label: 'Storage' },
   { id: 'ai', label: 'AI on this device' },
   { id: 'api', label: 'API tokens' },
 ]
-const sections = computed(() =>
-  allSections.filter((s) => s.id !== 'ai' || hasAiSettings.value),
-)
+const sections = computed(() => allSections.filter((s) => s.id !== 'ai' || hasAiSettings.value))
 const activeSection = ref('profile')
 function jump(id: string) {
   activeSection.value = id
@@ -97,52 +101,6 @@ function backToList() {
   else router.replace({ hash: '' })
 }
 const themeLabels = { auto: 'System', light: 'Light', dark: 'Dark' }
-
-const docs = [
-  {
-    title: 'C1 Upload Photo - POST:',
-    addr: 'cred/uploadPhoto/YOUR_TOKEN',
-    takein: 'file:MultipartFile | photo:JSONText containing nsId(num) and visibility(num)',
-    ret: "a string that is the photo's uuid",
-  },
-  {
-    title: 'C2 Upload Photos - POST:',
-    addr: 'cred/uploadPhotos/YOUR_TOKEN',
-    takein:
-      'files:MultipartFile[] | photos:JSONText containing list of photos( nsId(num) and visibility(num) )',
-    ret: 'a list of string of photo uuids',
-  },
-  {
-    title: 'D Delete Photo - POST:',
-    addr: 'cred/deletePhoto/YOUR_TOKEN',
-    takein: "uuid: str, photo's uuid",
-    ret: 'an int, 1 if successful',
-  },
-  {
-    title: 'R1 Render Photo - POST:',
-    addr: 'cred/render/YOUR_TOKEN',
-    takein: "uuid: str, photo's uuid",
-    ret: 'a byte[] that is the image (could be seen directly in browser url)',
-  },
-  {
-    title: 'R2 Get RootNS - GET:',
-    addr: 'cred/queryRootNamespace/YOUR_TOKEN',
-    takein: 'None',
-    ret: 'an JSON object that is the Root namespace',
-  },
-  {
-    title: 'R3 Get NS - GET:',
-    addr: 'cred/queryNamespaces/YOUR_TOKEN',
-    takein: 'parentId: int, the parentId of ns',
-    ret: 'an JSON object that is the list of namespaces under parentId',
-  },
-  {
-    title: 'R4 Get Photo List - GET:',
-    addr: 'cred/queryPhotoList/YOUR_TOKEN',
-    takein: 'nsId: int, the namespace Id',
-    ret: "an JSON object that is the list of photos' meta info",
-  },
-]
 
 const router = useRouter()
 const auth = useAuthStore()
@@ -353,8 +311,11 @@ onMounted(() => {
           <li
             v-for="row in [
               { id: 'password', label: 'Password', icon: KeyRound, meta: '' },
-              { id: 'smart', label: 'Smart Tag', icon: Sparkles, meta: '' },
-              ...(hasAiSettings ? [{ id: 'ai', label: 'AI on this device', icon: Cpu, meta: '' }] : []),
+              { id: 'smart', label: 'Smart Organization', icon: Sparkles, meta: '' },
+              { id: 'storage', label: 'Storage', icon: HardDrive, meta: '' },
+              ...(hasAiSettings
+                ? [{ id: 'ai', label: 'AI on this device', icon: Cpu, meta: '' }]
+                : []),
               { id: 'api', label: 'API tokens', icon: Key, meta: String(credentials.length || '') },
             ]"
             :key="row.id"
@@ -554,13 +515,36 @@ onMounted(() => {
           id="smart-h"
           class="mb-1 text-base font-semibold max-md:text-2xl max-md:leading-8 max-md:tracking-[-0.01em]"
         >
-          Smart Tag
+          Smart Organization
         </h2>
         <p class="text-muted-foreground text-sm">
-          Sorts photos and videos into camera and lens tags, and trip galleries from time and place.
+          Sorts photos and videos into camera and lens tags, trip galleries from time and place, and
+          groups faces into people. AI search finds them by description.
         </p>
       </div>
-      <SmartOrganizationSettings class="max-w-[560px]" />
+      <SmartOrganizationSettings class="max-w-[560px]"
+        ><AiSearchSetting class="mb-3" /><PeopleSettings
+      /></SmartOrganizationSettings>
+    </section>
+
+    <section
+      v-show="showSection('storage')"
+      id="storage"
+      aria-labelledby="storage-h"
+      class="grid scroll-mt-14 gap-x-12 gap-y-5 border-b pb-8 max-md:border-b-0 md:grid-cols-[minmax(0,280px)_minmax(0,1fr)]"
+    >
+      <div>
+        <h2
+          id="storage-h"
+          class="mb-1 text-base font-semibold max-md:text-2xl max-md:leading-8 max-md:tracking-[-0.01em]"
+        >
+          Storage
+        </h2>
+        <p class="text-muted-foreground text-sm">
+          Manage your local library and external storage connections.
+        </p>
+      </div>
+      <StorageSourcesSetting />
     </section>
 
     <div v-if="hasAiSettings" v-show="showSection('ai')" id="ai" class="scroll-mt-14">
@@ -660,44 +644,7 @@ onMounted(() => {
         </table>
       </div>
 
-      <details class="group bg-card rounded-xl border">
-        <summary
-          class="flex cursor-pointer list-none items-center gap-2 px-4 py-3 text-sm font-medium [&::-webkit-details-marker]:hidden"
-        >
-          <ChevronRight
-            class="text-muted-foreground size-4 transition-transform group-open:rotate-90"
-            aria-hidden="true"
-          />
-          API documents
-        </summary>
-        <div class="space-y-4 border-t px-4 py-4 text-sm">
-          <ul class="text-muted-foreground space-y-1">
-            <li><span class="text-foreground font-medium">Upload</span> (C): upload photos.</li>
-            <li>
-              <span class="text-foreground font-medium">Read</span> (R): list folders and photos,
-              and render a photo.
-            </li>
-            <li><span class="text-foreground font-medium">Delete</span> (D): delete a photo.</li>
-          </ul>
-          <section v-for="d in docs" :key="d.addr" class="space-y-1">
-            <h3 class="font-medium">{{ d.title }}</h3>
-            <dl class="text-muted-foreground border-l-2 pl-3 text-xs leading-5">
-              <div>
-                <dt class="inline">Address:</dt>
-                <dd class="text-foreground inline font-mono">server_path/{{ d.addr }}</dd>
-              </div>
-              <div>
-                <dt class="inline">Takes:</dt>
-                <dd class="inline">{{ d.takein }}</dd>
-              </div>
-              <div>
-                <dt class="inline">Returns:</dt>
-                <dd class="inline">{{ d.ret }}</dd>
-              </div>
-            </dl>
-          </section>
-        </div>
-      </details>
+      <CredentialApiDocs :credentials="credentials" />
     </section>
 
     <Dialog
@@ -771,5 +718,10 @@ onMounted(() => {
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>
+    <RouterLink
+      to="/legal"
+      class="text-muted-foreground block px-5 py-4 text-sm underline underline-offset-4"
+      >Licenses &amp; source</RouterLink
+    >
   </div>
 </template>

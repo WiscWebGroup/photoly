@@ -33,12 +33,45 @@ const cors = {
 
 // What a freshly signed-up user with an empty library sees.
 const defaults: Record<string, Reply> = {
-  '/ai/smart/settings': ok({ enabled: false, available: false, reason: 'smart_tag_disabled' }),
+  '/namespace/pins': ok({ items: [], defaultNsId: null }),
+  '/maintenance/status': ok({ mode: 'off' }),
+  '/admin/runtime': ok({ uptimeSeconds: 120, startedAt: '2026-01-01T00:00:00Z', bootId: 'test' }),
+  '/admin/resources/current': ok({
+    sampledAt: '2026-01-01T00:00:00Z',
+    cpuPercent: null,
+    backendBytes: null,
+    aiBytes: null,
+  }),
+  '/admin/resources/history': ok({ items: [], hours: 24 }),
+  '/photo/notes': ok({ items: [], contentVersion: 1 }),
+  '/photo/category': ok([]),
+  '/user/storage/health': ok([]),
+  '/ai/people/settings': ok({
+    preference: {
+      enabled: false,
+      paused: false,
+      placement: 'browser',
+      generation: 1,
+      available: false,
+      visible: false,
+      choosable: true,
+      reason: 'ai_disabled',
+    },
+    model: {},
+  }),
+  '/ai/people/status': ok({ total: 0, ready: 0, failed: 0, processing: 0, pending: 0 }),
+  '/ai/smart/settings': ok({
+    enabled: false,
+    devices: false,
+    trips: false,
+    available: false,
+    reason: 'ai_disabled',
+  }),
   '/ai/smart/status': ok({
     processed: 0,
     total: 0,
     failed: 0,
-    reason: 'smart_tag_disabled',
+    reason: 'ai_disabled',
     pending: false,
   }),
   '/ai/smart/dismissed': ok({ items: [], nextAfter: null }),
@@ -49,7 +82,7 @@ const defaults: Record<string, Reply> = {
     ready: false,
     reason: 'disabled',
   }),
-  '/uploads': ok({ batches: [], total: 0, maxFileBytes: 629145600 }),
+  '/uploads': ok({ batches: [], total: 0 }),
   '/admin/user-groups': ok([
     { id: 1, name: 'Default', maxStorageBytes: 50000000000, isDefault: true, memberCount: 3 },
   ]),
@@ -73,6 +106,17 @@ function parseBody(req: Request) {
  * Returns the list of API calls made, for asserting on.
  */
 export async function mockApi(page: Page, routes: Record<string, Reply> = {}) {
+  // Deterministic local imagery: tests never load public OSM tiles.
+  await page.route('https://tile.openstreetmap.org/**', (route) =>
+    route.fulfill({
+      contentType: 'image/png',
+      headers: {
+        'Access-Control-Allow-Origin': '*',
+        'Cross-Origin-Resource-Policy': 'cross-origin',
+      },
+      body: PNG,
+    }),
+  )
   const calls: ApiCall[] = []
   await page.route('https://*.tile.openstreetmap.org/**', (route) =>
     route.fulfill({ body: PNG, contentType: 'image/png' }),

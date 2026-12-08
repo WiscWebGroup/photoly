@@ -1,9 +1,13 @@
 <script setup lang="ts">
+import { useStorageRevision } from '@/composables/useStorageRevision'
+import PeopleInMedia from './PeopleInMedia.vue'
+import GalleryMap from './GalleryMap.vue'
 import SmartBasis from '@/components/SmartBasis.vue'
 import SmartBadge from '@/components/SmartBadge.vue'
 import type { SmartSource } from '@/lib/smartOrganization'
 import { computed, onMounted, ref, watch } from 'vue'
 import { toast } from 'vue-sonner'
+import { useRoute, useRouter } from 'vue-router'
 import {
   Album,
   Archive,
@@ -78,6 +82,7 @@ interface Gallery {
   smart?: SmartSource | null
   gaId: number
   gaName: string
+  description?: string
   userId?: number
   createDate: string
   coverId: number | null
@@ -100,6 +105,8 @@ const covers = [
 ]
 
 const auth = useAuthStore()
+const route = useRoute()
+const router = useRouter()
 const mediaList = ref<InstanceType<typeof MediaList>>()
 const galleries = ref<Gallery[]>([])
 const selectedGaId = ref(-1)
@@ -111,9 +118,19 @@ const form = ref<{
   gaId?: number
   userId?: number
   gaName: string
+  description: string
   coverId: number
   coverColor: string
 } | null>(null)
+const descriptionLength = computed(() => [...(form.value?.description ?? '')].length)
+const descriptionError = computed(() =>
+  descriptionLength.value > 5000
+    ? 'Description must be 5,000 characters or fewer.'
+    : form.value?.description.includes('\0')
+      ? 'Description cannot contain null characters.'
+      : '',
+)
+const saving = ref(false)
 const deleting = ref<Gallery | null>(null)
 
 const tab = ref<'all' | 'yours' | 'smart'>('all')
@@ -167,7 +184,7 @@ const formatDate = (iso: string) => {
 }
 
 function startCreate() {
-  form.value = { gaName: '', coverId: 0, coverColor: colors[0]! }
+  form.value = { gaName: '', description: '', coverId: 0, coverColor: colors[0]! }
 }
 
 function startEdit(g: Gallery) {
@@ -175,6 +192,7 @@ function startEdit(g: Gallery) {
     gaId: g.gaId,
     userId: g.userId,
     gaName: g.gaName,
+    description: g.description ?? '',
     coverId: g.coverId ?? 0,
     coverColor: g.coverColor || colors[0]!,
   }
@@ -188,19 +206,33 @@ const loadGalleries = async () =>
 
 const galleryPhotos = ref<Photo[]>([])
 const selecting = ref(false)
+const mapRevision = ref(0)
+let photoRequest = 0
 
 async function queryPhotos() {
+  const request = ++photoRequest
+  const gaId = selectedGaId.value
   try {
     const list = await call<Photo[]>({
       url: '/photo/getByGallery',
-      params: { gaId: selectedGaId.value },
+      params: { gaId },
     })
+    if (request !== photoRequest || gaId !== selectedGaId.value) return
     galleryPhotos.value = list
+    mapRevision.value++
     mediaList.value?.updatePhotoList(list)
   } catch {
+    if (request !== photoRequest || gaId !== selectedGaId.value) return
     toast.error('query photo Response Error!')
   }
 }
+
+useStorageRevision(
+  async () => {
+    if (selectedGaId.value > 0) await queryPhotos()
+  },
+  () => selecting.value,
+)
 
 // "Pulls from": the folders this gallery's photos live in, named on demand.
 const folderNames = ref(new Map<number, string>())
@@ -230,6 +262,7 @@ const detailMeta = computed(() => {
 
 function openGallery(gallery: Gallery) {
   selectedGaId.value = gallery.gaId
+  void router.replace({ query: { ...route.query, gallery: String(gallery.gaId) } })
   galleryPhotos.value = []
   selecting.value = false
   mediaList.value?.updatePhotoList([])
@@ -238,13 +271,18 @@ function openGallery(gallery: Gallery) {
 
 function closeGallery() {
   selectedGaId.value = -1
+  const query = { ...route.query }
+  delete query.gallery
+  void router.replace({ query })
 }
 
 async function saveForm() {
   const f = form.value
-  if (!f) return
+  if (!f || saving.value) return
   if (!f.gaName.trim()) return toast.warning('Please Input a Valid Gallery Name!')
+  if (descriptionError.value) return toast.warning(descriptionError.value)
   const editing = f.gaId !== undefined
+  saving.value = true
   try {
     await call(
       editing
@@ -252,7 +290,12 @@ async function saveForm() {
         : {
             method: 'post',
             url: '/gallery/insert',
-            data: { gaName: f.gaName, coverId: f.coverId, coverColor: f.coverColor },
+            data: {
+              gaName: f.gaName,
+              description: f.description,
+              coverId: f.coverId,
+              coverColor: f.coverColor,
+            },
           },
     )
     toast.success(editing ? 'Information Updated!' : 'Created a New Gallery!')
@@ -260,6 +303,8 @@ async function saveForm() {
     await loadGalleries()
   } catch {
     toast.error(editing ? 'Update Response Error!' : 'createGa Response Error!')
+  } finally {
+    saving.value = false
   }
 }
 
@@ -270,7 +315,7 @@ async function deleteGallery() {
     await call({ method: 'post', url: '/gallery/delete', params: { gaId: g.gaId } })
     toast.success('Gallery Deleted!')
     deleting.value = null
-    if (selectedGaId.value === g.gaId) selectedGaId.value = -1
+    if (selectedGaId.value === g.gaId) closeGallery()
     await loadGalleries()
   } catch {
     toast.warning('Update Error!')
@@ -307,7 +352,15 @@ async function detach(photos: (Photo & { checked?: boolean })[]) {
   await queryPhotos()
 }
 
-onMounted(() => loadGalleries().catch(() => toast.error('getGa Response Error!')))
+onMounted(async () => {
+  try {
+    await loadGalleries()
+    const gallery = galleries.value.find((g) => g.gaId === Number(route.query.gallery))
+    if (gallery) openGallery(gallery)
+  } catch {
+    toast.error('getGa Response Error!')
+  }
+})
 </script>
 
 <template>
@@ -412,7 +465,7 @@ onMounted(() => loadGalleries().catch(() => toast.error('getGa Response Error!')
                       loading="lazy"
                       :class="[
                         'size-full object-cover transition-transform duration-500 ease-(--ease-out-quart) group-hover:scale-[1.03]',
-                        k === 0 && 'row-span-2',
+                        (k === 0 || cardCovers.get(g.gaId)!.ids.length < 3) && 'row-span-2',
                         cardCovers.get(g.gaId)!.ids.length === 1 && 'col-span-2',
                       ]"
                     />
@@ -519,6 +572,7 @@ onMounted(() => loadGalleries().catch(() => toast.error('getGa Response Error!')
             @click="selecting = !selecting"
             >{{ selecting ? 'Cancel' : 'Select' }}</Button
           >
+          <PeopleInMedia :gallery-id="current.gaId" />
           <Button variant="outline" @click="startEdit(current)"><Pencil /> Edit</Button>
           <Button variant="outline" @click="downloadGallery(current)"><Download /> Download</Button>
           <DropdownMenu>
@@ -533,6 +587,13 @@ onMounted(() => loadGalleries().catch(() => toast.error('getGa Response Error!')
           </DropdownMenu>
         </PageHeader>
       </div>
+      <p
+        v-if="current.description"
+        data-testid="gallery-description"
+        class="text-muted-foreground min-w-0 text-sm whitespace-pre-wrap [overflow-wrap:anywhere]"
+      >
+        {{ current.description }}
+      </p>
       <div
         v-if="sourceFolders.length"
         class="bg-card animate-fade flex flex-wrap items-center gap-2 rounded-[10px] border px-3.5 py-2.5 text-sm"
@@ -569,6 +630,15 @@ onMounted(() => loadGalleries().catch(() => toast.error('getGa Response Error!')
       v-model:select-mode="selecting"
       @query-photos="queryPhotos"
       @do-detach="detach"
+    />
+
+    <GalleryMap
+      v-if="current"
+      :gallery-id="current.gaId"
+      :photos="galleryPhotos"
+      :revision="mapRevision"
+      :selecting="selecting"
+      @open-photo="(id) => mediaList?.openViewer(id)"
     />
 
     <AlertDialog :open="!!deleting" @update:open="deleting = null">
@@ -631,6 +701,29 @@ onMounted(() => loadGalleries().catch(() => toast.error('getGa Response Error!')
               <Label for="gallery-name">Name</Label>
               <Input id="gallery-name" v-model="form.gaName" placeholder="Gallery Name" />
             </div>
+            <div class="flex min-w-0 flex-col gap-2">
+              <Label for="gallery-description">Description</Label>
+              <textarea
+                id="gallery-description"
+                v-model="form.description"
+                rows="4"
+                placeholder="Add a description (optional)"
+                aria-describedby="gallery-description-help gallery-description-error"
+                :aria-invalid="!!descriptionError"
+                class="border-input bg-background focus-visible:border-ring focus-visible:ring-ring/50 min-h-24 w-full resize-y rounded-md border px-3 py-2 text-sm shadow-xs outline-none focus-visible:ring-[3px]"
+              />
+              <p id="gallery-description-help" class="text-muted-foreground text-xs">
+                Optional · {{ descriptionLength.toLocaleString('en-US') }} / 5,000 characters
+              </p>
+              <p
+                v-if="descriptionError"
+                id="gallery-description-error"
+                class="text-destructive text-xs"
+                role="alert"
+              >
+                {{ descriptionError }}
+              </p>
+            </div>
             <fieldset class="flex flex-col gap-2">
               <legend class="mb-2 text-sm font-medium">Color</legend>
               <div class="flex flex-wrap items-center gap-2">
@@ -682,7 +775,7 @@ onMounted(() => loadGalleries().catch(() => toast.error('getGa Response Error!')
         </form>
         <DialogFooter>
           <Button variant="outline" @click="form = null">Cancel</Button>
-          <Button @click="saveForm">{{
+          <Button :disabled="saving || !!descriptionError" @click="saveForm">{{
             form.gaId === undefined ? 'Create Gallery' : 'Save Changes'
           }}</Button>
         </DialogFooter>

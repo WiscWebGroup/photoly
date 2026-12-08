@@ -1,9 +1,24 @@
 <script setup lang="ts">
+import { useRouter } from 'vue-router'
+import MediaNotes from './MediaNotes.vue'
+import PhotoNotePins from './PhotoNotePins.vue'
+import MediaCategoryEditor from './MediaCategoryEditor.vue'
+import LocationMap from './LocationMap.vue'
+import VideoPlayer from './VideoPlayer.vue'
+import { exifCoordinate } from '@/lib/mapGeometry'
+import { mediaErrorMessage } from '@/composables/useSourceHealth'
+import PeopleInMedia from './PeopleInMedia.vue'
 import SmartBadge from '@/components/SmartBadge.vue'
 import type { SmartSource } from '@/lib/smartOrganization'
 import { animate, type AnimationPlaybackControls } from 'motion'
-import { onKeyStroke, useFullscreen, useMediaQuery, useSwipe } from '@vueuse/core'
-import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import {
+  onKeyStroke,
+  useFullscreen,
+  useMediaQuery,
+  useSwipe,
+  useResizeObserver,
+} from '@vueuse/core'
+import { computed, nextTick, onBeforeUnmount, ref, watch, watchPostEffect } from 'vue'
 import { toast } from 'vue-sonner'
 import {
   ArrowLeft,
@@ -22,6 +37,7 @@ import {
   FolderInput,
   Info,
   MapPin,
+  LoaderCircle,
   Maximize,
   Minimize,
   Pencil,
@@ -31,13 +47,16 @@ import {
   VolumeX,
   Share2,
   Sparkles,
+  Fingerprint,
   Trash2,
   Undo2,
   X,
 } from '@lucide/vue'
+import { usePhotoZoom } from '@/composables/usePhotoZoom'
 import ImageEditor from '@/components/ImageEditor.vue'
 import PhotoLabelPicker from '@/components/PhotoLabelPicker.vue'
 import PhotoText from '@/components/PhotoText.vue'
+import DetailRowLabel, { rowBody, rowTrigger } from '@/components/DetailRowLabel.vue'
 import {
   AlertDialog,
   AlertDialogCancel,
@@ -69,13 +88,14 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { Switch } from '@/components/ui/switch'
 import type { Photo } from '@/composables/usePhotos'
 import { vCollapse } from '@/lib/collapse'
-import { download } from '@/lib/download'
+import { download, downloadNative } from '@/lib/download'
 import { isEditable } from '@/lib/imageEdit'
 import { call } from '@/lib/http'
 import { mediaKind } from '@/lib/media'
 import { uploadCall, useUploadsStore } from '@/stores/uploads'
 import { newUuid } from '@/lib/uuid'
 import { photoUrl } from '@/lib/photoUrl'
+import { shareBase, copyText } from '@/lib/shareLink'
 import { useAuthStore } from '@/stores/auth'
 import SimilarRecommendations, {
   type RecommendationSnapshot,
@@ -121,11 +141,13 @@ interface Gallery {
 
 const auth = useAuthStore()
 const uploads = useUploadsStore()
-const liveInfo = ref<{ live: boolean; liveStatus: string | null } | null>(null)
+const liveInfo = ref<{ live: boolean; liveStatus: string | null; animated?: boolean } | null>(null)
 const livePlaying = ref(false)
 const liveMuted = ref(true)
 const liveVideo = ref<HTMLVideoElement>()
+const videoPlayer = ref<InstanceType<typeof VideoPlayer>>()
 function stopPlayback() {
+  videoPlayer.value?.pause()
   liveVideo.value?.pause()
   root.value?.querySelectorAll('video').forEach((video) => video.pause())
   livePlaying.value = false
@@ -147,18 +169,32 @@ async function retryLive() {
 }
 function downloadLive() {
   if (!info.value) return
-  void download(`/photo/downloadLive/${auth.token}`, `${info.value.photoName}.zip`, {
-    params: { photoId: info.value.photoId },
-  }).catch(() => toast.error('Download failed'))
+  downloadNative(`/photo/downloadLive/${auth.token}`, { photoId: info.value.photoId })
 }
 const desktop = useMediaQuery('(min-width: 768px)')
 const selected = ref<Photo | null>(null)
 const acceptedPhoto = ref<Photo | null>(props.photo)
 const photoText = ref<InstanceType<typeof PhotoText>>()
+const navigationRouter = useRouter()
+async function openMediaFolder() {
+  if (!(await leaveText()) || info.value?.nsId === undefined) return
+  const folder = info.value.nsId
+  emit('close')
+  await navigationRouter.push({ path: '/home/HomePart', query: { folder } })
+}
+const noteOverlay = ref<InstanceType<typeof PhotoNotePins>>()
+async function viewFullNote(id: number) {
+  showDetails.value = true
+  await nextTick()
+  await notesPanel.value?.select(id)
+}
+const notesPanel = ref<InstanceType<typeof MediaNotes>>()
+const mediaFailure = ref('')
 const currentPhoto = computed(() =>
   acceptedPhoto.value ? (selected.value ?? acceptedPhoto.value) : null,
 )
 async function leaveText() {
+  if (!((await notesPanel.value?.requestLeave()) ?? true)) return false
   return (await photoText.value?.requestLeave()) ?? true
 }
 let closing = false
@@ -170,6 +206,8 @@ async function closeViewer() {
     recommendations.value?.cancel() // a query landing mid-animation must not be retained
     if (isFullscreen.value) await exitFullscreen().catch(() => {})
     stopPlayback()
+    zoom.reset()
+    await nextTick()
     await playClose()
     acceptedPhoto.value = null
     emit('close')
@@ -186,6 +224,35 @@ const root = ref<HTMLElement>()
 const panelScroll = ref<HTMLElement>()
 const stage = ref<HTMLElement>()
 const mediaEl = ref<HTMLElement>()
+watchPostEffect(() => {
+  if (videoPlayer.value?.element) mediaEl.value = videoPlayer.value.element
+})
+const noteImageSize = ref({ width: 0, height: 0 })
+useResizeObserver(mediaEl, () => {
+  noteImageSize.value = {
+    width: mediaEl.value?.offsetWidth ?? 0,
+    height: mediaEl.value?.offsetHeight ?? 0,
+  }
+})
+function placeNote(event: MouseEvent) {
+  if (!notesPanel.value?.placing || !mediaEl.value) return
+  const box = mediaEl.value.getBoundingClientRect()
+  if (box.width <= 0 || box.height <= 0) return
+  notesPanel.value.position(
+    Math.min(1, Math.max(0, (event.clientX - box.left) / box.width)),
+    Math.min(1, Math.max(0, (event.clientY - box.top) / box.height)),
+  )
+}
+function startNotePosition() {
+  stopPlayback()
+  zoom.reset()
+  stage.value?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+}
+function notePositioned() {
+  showDetails.value = true
+  if (!desktop.value) panelScroll.value?.scrollIntoView({ block: 'start', behavior: 'smooth' })
+}
+
 const backdrop = ref<HTMLElement>()
 /** The panel scrolls on its own beside the photo; on phones the whole viewer scrolls. */
 const scrollRoot = computed(() => (desktop.value ? panelScroll.value : root.value) ?? null)
@@ -338,7 +405,9 @@ function jump(target: Photo) {
 
 const isTyping = (el: EventTarget | null) =>
   el instanceof HTMLElement &&
-  !!el.closest('input, textarea, select, video, [contenteditable="true"]')
+  !!el.closest(
+    'input, textarea, select, video, [contenteditable="true"], [data-location-map], [data-video-player]',
+  )
 /** Only when the viewer is the top layer: no menu, popover or confirmation open over it. */
 const onTop = () =>
   document.querySelectorAll('[role=dialog], [role=alertdialog], [role=menu]').length <= 1
@@ -351,7 +420,10 @@ onKeyStroke(['ArrowLeft', 'ArrowRight', 'i'], (e) => {
 })
 useSwipe(stage, {
   threshold: 48,
-  onSwipeEnd(_, dir) {
+  onSwipeEnd(event, dir) {
+    // ArtPlayer needs bubbling touch events for drag cleanup; ignore them here instead.
+    if (event.target instanceof Element && event.target.closest('[data-video-player]')) return
+    if (notesPanel.value?.placing) return
     if (dir === 'left') void step(1)
     else if (dir === 'right') void step(-1)
     // Phones: swipe up on the photo to bring the sheet back, down (from the top) to hide it.
@@ -378,6 +450,9 @@ const editing = ref(false)
  * photo to photo.
  */
 const showDetails = ref(true)
+const locationOpen = ref(true)
+const openingSettled = ref(false)
+const locationClosing = ref(false)
 const sharing = ref(false)
 const confirmingDelete = ref(false)
 const shareLink = ref('')
@@ -432,14 +507,33 @@ const canSimilar = computed(
     props.allowSimilar !== false,
 )
 const canEdit = computed(() => kind.value === 'photo' && isEditable(info.value?.format))
+const zoomViewport = ref<HTMLElement>()
+const zoom = usePhotoZoom(
+  zoomViewport,
+  () =>
+    loaded.value && !livePlaying.value && !editing.value && !notesPanel.value?.placing && onTop(),
+)
+watch(
+  [() => currentPhoto.value?.photoId, () => !!acceptedPhoto.value, editing, livePlaying, version],
+  zoom.reset,
+)
 const imageUrl = computed(
-  () => photoUrl(info.value!.photoId) + (version.value ? `&v=${version.value}` : ''),
+  () =>
+    photoUrl(
+      info.value!.photoId,
+      notesPanel.value?.open && liveInfo.value?.animated ? 'renderThumbnail' : 'render',
+    ) + (version.value ? `&v=${version.value}` : ''),
 )
 const params = computed(() => ({ photoId: info.value?.photoId }))
-const hasGps = computed(() => !!exif.value.GPS_Latitude && !!exif.value.GPS_Longitude)
+const shareParams = computed(() => ({
+  ...params.value,
+  shareBase: shareBase(import.meta.env.VITE_APP_BASE_URL, window.location.origin),
+}))
+const location = computed(() => exifCoordinate(exif.value.GPS_Latitude, exif.value.GPS_Longitude))
+const hasGps = computed(() => location.value !== null)
 const qrUrl = computed(
   () =>
-    `${import.meta.env.VITE_APP_BASE_URL}/photo/getQR2?token=${auth.token}&photoId=${info.value?.photoId}`,
+    `${import.meta.env.VITE_APP_BASE_URL}/photo/getQR2?token=${auth.token}&photoId=${info.value?.photoId}&shareBase=${encodeURIComponent(shareParams.value.shareBase)}`,
 )
 
 const fileName = computed(() => (info.value ? `${info.value.photoName}.${info.value.format}` : ''))
@@ -548,17 +642,36 @@ function openPicker(open: boolean) {
   if (open) void Promise.all([loadTagOptions(), loadGalleryOptions()])
 }
 
-const loadExif = () =>
-  currentCall<typeof exif.value>('/photo/getPhotoExif', (value) => {
+const loadExif = () => {
+  const seq = metadataSequence
+  return currentCall<typeof exif.value>('/photo/getPhotoExif', (value) => {
     exif.value = value
-  }).catch(quiet('Exif Info Response Error!'))
+  }).catch((error) => {
+    if (seq === metadataSequence) mediaFailure.value = mediaErrorMessage(error)
+  })
+}
+async function retryMedia() {
+  if (!(await leaveText())) return
+  mediaFailure.value = ''
+  loaded.value = false
+  version.value++
+  void loadExif()
+}
+function mediaFailed(event: Event) {
+  if (event.target !== mediaEl.value) return
+  mediaFailure.value = 'Could not load this media. Please retry.'
+  void loadExif()
+}
 
 function loadShareLink() {
   const seq = metadataSequence
   shareLink.value = ''
   if (info.value?.visibility !== 1) return
-  void call<string>({ url: '/photo/getPath', params: params.value })
-    .then((link) => seq === metadataSequence && (shareLink.value = link))
+  void call<string>({ url: '/photo/getPath', params: shareParams.value })
+    .then(
+      (link) =>
+        seq === metadataSequence && info.value?.visibility === 1 && (shareLink.value = link),
+    )
     .catch(() => {})
 }
 
@@ -566,6 +679,7 @@ watch(
   () => currentPhoto.value,
   (photo, previousPhoto) => {
     stopPlayback()
+    mediaFailure.value = ''
     liveInfo.value = null
     if (previousPhoto) rememberRecommendations(previousPhoto.photoId)
     recommendations.value?.collapse()
@@ -638,11 +752,23 @@ async function restorePosition() {
   restoreScroll = null
   scrollRoot.value?.scrollTo({ top, behavior: 'instant' })
 }
-function imageLoaded(e: Event) {
+async function imageLoaded(e: Event) {
   const img = e.target as HTMLImageElement
+  const seq = metadataSequence
+  const attempt = version.value
+  if (img !== mediaEl.value) return
+  await (img.decode?.() ?? Promise.resolve()).catch(() => {})
+  if (
+    seq !== metadataSequence ||
+    attempt !== version.value ||
+    img !== mediaEl.value ||
+    !acceptedPhoto.value
+  )
+    return
   loaded.value = true
-  // Decode first: decoding a big image mid-animation is what drops frames.
-  void (img.decode?.() ?? Promise.resolve()).catch(() => {}).then(mediaReady)
+  mediaFailure.value = ''
+  await nextTick()
+  mediaReady()
   void restorePosition()
 }
 
@@ -769,13 +895,26 @@ function renamed(name: string) {
 }
 
 async function copyShareAddr() {
+  if (info.value?.visibility !== 1) return
+  const seq = metadataSequence
+  let link: string
   try {
-    const link =
-      shareLink.value || (await call<string>({ url: '/photo/getPath', params: params.value }))
-    await navigator.clipboard.writeText(link)
-    toast.success('Successful copied to clipboard!')
+    link =
+      shareLink.value || (await call<string>({ url: '/photo/getPath', params: shareParams.value }))
+    if (seq !== metadataSequence || info.value?.visibility !== 1) return
+    shareLink.value = link
   } catch {
-    toast.error('get share addr Response Error!')
+    toast.error('Could not get the share link. Please retry.')
+    return
+  }
+  if (await copyText(link)) toast.success('Link copied')
+  else {
+    const input = document.querySelector<HTMLInputElement>(
+      sharing.value ? 'input[aria-label="Link"]' : 'input[aria-label="Share link"]',
+    )
+    input?.focus()
+    input?.select()
+    toast.error('Clipboard unavailable. Select and copy the link.')
   }
 }
 
@@ -785,7 +924,7 @@ const downloadPhoto = () =>
   )
 const saveQr = () =>
   download('/photo/getQR2', `${info.value!.photoName}-qr.png`, {
-    params: { token: auth.token, photoId: info.value!.photoId },
+    params: { token: auth.token, ...shareParams.value },
   }).catch(quiet('Download failed'))
 
 function deletePhoto() {
@@ -847,20 +986,19 @@ watch(
     const media = () => mediaEl.value
     const items = chrome()
     if (backdrop.value) backdrop.value.style.opacity = '0'
-    for (const item of items) item.style.opacity = '0'
+    // Chrome is independent of the full-size image; metadata can arrive first.
+    const chromeAnims = items.map((item) =>
+      animate(item, { opacity: [0, 1] }, { duration: fast ? 0 : 0.2 }),
+    )
     if (media()) media()!.style.opacity = '0'
     if (backdrop.value)
-      animate(backdrop.value, { opacity: 1 }, { duration: fast ? 0 : 0.3, ease: EASE.p1Out })
+      chromeAnims.push(
+        animate(backdrop.value, { opacity: 1 }, { duration: fast ? 0 : 0.3, ease: EASE.p1Out }),
+      )
     const run = () => {
       if (!el.isConnected) return
       const m = media()
-      const anims: AnimationPlaybackControls[] = items.map((item, i) =>
-        animate(
-          item,
-          { opacity: [0, 1], y: item.dataset.chrome === 'panel' ? 0 : [-4, 0] },
-          { duration: fast ? 0 : 0.35, delay: fast ? 0 : 0.12 + i * 0.03, ease: EASE.p1Out },
-        ),
-      )
+      const anims: AnimationPlaybackControls[] = []
       if (m) {
         m.style.opacity = '1'
         const from = props.origin
@@ -872,27 +1010,44 @@ watch(
           )
       }
       openAnims = anims
-      void Promise.all(anims.map((a) => a.finished)).then(() => {
+      const openingAnimations = [...chromeAnims, ...anims]
+      void Promise.all(openingAnimations.map((a) => a.finished)).then(() => {
         if (openAnims !== anims) return // interrupted by a close
         openAnims = null
+        openingSettled.value = true
         if (m)
           for (const prop of ['transform', 'clip-path', 'will-change']) m.style.removeProperty(prop)
       })
     }
-    // Wait for the photo/video size (layout depends on it); fall back if it never loads.
-    const timer = setTimeout(() => startOpen?.(), 800)
+    // Only the media animation waits for its dimensions.
     startOpen = () => {
       startOpen = null
-      clearTimeout(timer)
       void nextTick(run)
     }
+    if (loaded.value || kind.value === 'other') mediaReady()
   },
   { flush: 'post' },
 )
-watch(acceptedPhoto, (photo) => photo || ((openPlayed = false), (startOpen = null)))
+watch(acceptedPhoto, (photo) => {
+  if (!photo) {
+    openPlayed = false
+    startOpen = null
+    openingSettled.value = false
+    locationOpen.value = true
+  } else locationClosing.value = false
+})
+// A failed image still has usable metadata. Settle the opening on its error UI.
+watch(
+  mediaFailure,
+  (failure) => {
+    if (failure) void nextTick(mediaReady)
+  },
+  { flush: 'post' },
+)
 
 /** Shrink the photo back into its thumbnail while everything else fades. Resolves when done. */
 function playClose() {
+  locationClosing.value = true
   if (reducedMotion() || !root.value?.getBoundingClientRect().width) return Promise.resolve()
   startOpen = null
   openAnims?.forEach((a) => a.stop())
@@ -939,6 +1094,11 @@ const overlay = 'dark text-foreground'
       data-photo-viewer
       :show-close-button="false"
       class="dark text-foreground fixed inset-0 top-0 left-0 flex h-dvh w-screen max-w-none translate-x-0 translate-y-0 gap-0 overflow-hidden rounded-none border-0 bg-transparent p-0 shadow-none outline-none data-[state=closed]:animate-none data-[state=open]:animate-none sm:max-w-none"
+      @escape-key-down="
+        (event: KeyboardEvent) => {
+          if (videoPlayer?.exitFullscreen() || noteOverlay?.dismiss()) event.preventDefault()
+        }
+      "
       @open-auto-focus="
         (e: Event) => {
           e.preventDefault()
@@ -1109,6 +1269,13 @@ const overlay = 'dark text-foreground'
           </div>
 
           <template v-else>
+            <p
+              v-if="mediaFailure"
+              role="status"
+              class="z-10 flex items-center gap-3 bg-orange-500/15 px-5 py-3 text-sm text-orange-200"
+            >
+              {{ mediaFailure }}<button class="underline" @click="retryMedia">Retry</button>
+            </p>
             <div ref="stage" class="relative min-h-0 flex-1">
               <Transition :name="`slide-${direction}`">
                 <div
@@ -1118,18 +1285,109 @@ const overlay = 'dark text-foreground'
                 >
                   <template v-if="kind === 'photo'">
                     <Skeleton
-                      v-show="!loaded"
+                      v-show="!loaded && !mediaFailure"
                       class="aspect-[4/3] w-[min(100%,40rem)] rounded-sm bg-white/5"
                     />
-                    <img
+                    <div
+                      v-if="!loaded && !mediaFailure"
+                      role="status"
+                      aria-live="polite"
+                      class="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-3 text-white/80"
+                    >
+                      <LoaderCircle
+                        class="size-9 animate-spin motion-reduce:animate-none"
+                        aria-hidden="true"
+                      />
+                      <span class="text-sm">Loading photo…</span>
+                    </div>
+                    <div
                       v-show="loaded && !livePlaying"
-                      ref="mediaEl"
-                      :src="imageUrl"
-                      :alt="info.photoName"
-                      draggable="false"
-                      class="max-h-full max-w-full rounded-[2px] object-contain select-none"
-                      @load="imageLoaded"
-                    />
+                      ref="zoomViewport"
+                      class="absolute inset-x-0 inset-y-0 md:inset-x-[72px] md:top-2 md:bottom-6"
+                      data-photo-zoom
+                      :data-scale="zoom.scale.value"
+                      :class="
+                        zoom.scale.value > 1
+                          ? zoom.dragging.value
+                            ? 'overflow-hidden cursor-grabbing'
+                            : 'overflow-hidden cursor-grab'
+                          : undefined
+                      "
+                      @wheel="zoom.wheel"
+                      @pointerdown="zoom.down"
+                      @pointermove="zoom.move"
+                      @pointerup="zoom.up"
+                      @pointercancel="zoom.up"
+                      @lostpointercapture="zoom.up"
+                      @click.stop="noteOverlay?.dismiss()"
+                    >
+                      <div
+                        class="relative flex h-full w-full items-center justify-center"
+                        :style="zoom.style.value"
+                      >
+                        <img
+                          ref="mediaEl"
+                          :src="imageUrl"
+                          :alt="info.photoName"
+                          draggable="false"
+                          class="max-h-full max-w-full rounded-[2px] object-contain select-none"
+                          @load="imageLoaded"
+                          @error="mediaFailed"
+                        />
+                        <div
+                          v-if="notesPanel?.open && loaded"
+                          class="pointer-events-none absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2"
+                          :style="{
+                            width: noteImageSize.width + 'px',
+                            height: noteImageSize.height + 'px',
+                          }"
+                        >
+                          <button
+                            v-if="notesPanel.placing"
+                            class="pointer-events-auto absolute inset-0 cursor-crosshair border-2 border-dashed border-orange-400"
+                            aria-label="Choose note position"
+                            @pointerdown.stop
+                            @click.stop="placeNote"
+                          />
+                          <span
+                            v-if="notesPanel.draftPoint"
+                            class="absolute size-5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white bg-blue-500"
+                            :style="{
+                              left: notesPanel.draftPoint.x * 100 + '%',
+                              top: notesPanel.draftPoint.y * 100 + '%',
+                            }"
+                          />
+                        </div>
+                      </div>
+                      <PhotoNotePins
+                        v-if="notesPanel?.open && loaded && !livePlaying && !notesPanel.placing"
+                        :key="`pins:${info.photoId}:${version}`"
+                        ref="noteOverlay"
+                        :pins="notesPanel.pins"
+                        :image="mediaEl"
+                        :viewport="zoomViewport"
+                        :transform="zoom.style.value.transform"
+                        :selected-id="notesPanel.selectedId"
+                        :show-all="notesPanel.showAllBubbles"
+                        @select="notesPanel.selectedId = $event"
+                        @full-note="viewFullNote"
+                        @dismiss="notesPanel.dismissBubbles()"
+                      />
+                    </div>
+                    <div
+                      v-if="loaded && !livePlaying && zoom.scale.value > 1"
+                      class="absolute right-3 bottom-3 z-10 flex items-center gap-2 rounded-lg bg-black/70 px-3 py-2 text-xs text-white"
+                      @click.stop
+                    >
+                      <span class="tabular-nums">{{ Math.round(zoom.scale.value * 100) }}%</span>
+                      <button
+                        type="button"
+                        class="rounded px-2 py-1 hover:bg-white/20 focus-visible:ring-2"
+                        @click="zoom.reset"
+                      >
+                        Fit to window
+                      </button>
+                    </div>
                     <video
                       v-if="livePlaying && liveInfo?.live"
                       ref="liveVideo"
@@ -1183,18 +1441,15 @@ const overlay = 'dark text-foreground'
                       </button>
                     </div>
                   </template>
-                  <video
+                  <VideoPlayer
                     v-else-if="kind === 'video'"
-                    ref="mediaEl"
-                    controls
-                    class="max-h-full max-w-full"
-                    @loadedmetadata="mediaReady"
-                  >
-                    <source
-                      :src="photoUrl(info.photoId, 'renderV')"
-                      :type="`video/${info.format}`"
-                    />
-                  </video>
+                    ref="videoPlayer"
+                    :src="photoUrl(info.photoId, 'renderV')"
+                    :poster="photoUrl(info.photoId, 'renderThumbnail')"
+                    :media-id="`${info.photoId}:${version}`"
+                    @ready="mediaReady"
+                    @error="mediaFailure = 'Could not load this media. Please retry.'"
+                  />
                   <div v-else ref="mediaEl" class="flex flex-col items-center gap-3 text-center">
                     <FileIcon class="text-muted-foreground size-14" aria-hidden="true" />
                     <p class="text-sm">{{ fileName }}</p>
@@ -1344,7 +1599,7 @@ const overlay = 'dark text-foreground'
                       <router-link
                         :to="{ path: '/home/MapPart', query: { photo: info.photoId } }"
                         class="text-primary font-medium hover:underline"
-                        >Open in Map</router-link
+                        >Open full map</router-link
                       >
                       <a
                         :href="`https://maps.google.com/?q=${exif.GPS_Latitude},${exif.GPS_Longitude}`"
@@ -1360,13 +1615,13 @@ const overlay = 'dark text-foreground'
                   <Folder class="max-md:hidden" aria-hidden="true" />
                   <div class="flex flex-col gap-1 max-md:col-span-2">
                     <div class="break-words max-md:hidden">{{ folder }}</div>
-                    <router-link
+                    <button
                       v-if="info?.nsId !== undefined"
-                      :to="{ path: '/home/HomePart', query: { folder: info.nsId } }"
+                      @click="openMediaFolder"
                       class="text-primary text-sm underline"
-                      @click="emit('close')"
-                      >Open folder</router-link
                     >
+                      Open folder
+                    </button>
                   </div>
                 </template>
                 <template v-if="camera || lens || exposure.length">
@@ -1469,7 +1724,7 @@ const overlay = 'dark text-foreground'
                         aria-hidden="true"
                       />
                       <span class="min-w-0 truncate">{{ g.ga_name }}</span>
-                      <SmartBadge :smart="g.smart" />
+                      <SmartBadge :smart="g.smart" class="self-center" />
                       <button
                         type="button"
                         :class="[removeButton, 'max-md:hidden']"
@@ -1507,14 +1762,6 @@ const overlay = 'dark text-foreground'
                 </div>
               </div>
 
-              <div v-if="kind === 'photo'" class="border-b px-5 py-4 md:px-6">
-                <PhotoText
-                  :key="`${info.photoId}:${version}`"
-                  ref="photoText"
-                  :photo-id="info.photoId"
-                />
-              </div>
-
               <div v-if="canSimilar" :class="[section, 'gap-3']">
                 <div class="flex items-center gap-2">
                   <h3 :class="heading">Similar</h3>
@@ -1540,6 +1787,57 @@ const overlay = 'dark text-foreground'
                 />
               </div>
 
+              <PeopleInMedia
+                v-if="kind === 'photo'"
+                :photo-id="info.photoId"
+                :before-navigate="leaveText"
+                @navigate="emit('close')"
+              />
+              <div class="border-b py-1">
+                <MediaNotes
+                  :key="`notes:${info.photoId}:${version}`"
+                  ref="notesPanel"
+                  :photo-id="info.photoId"
+                  :can-pin="kind === 'photo'"
+                  @placing="startNotePosition"
+                  @positioned="notePositioned"
+                />
+                <PhotoText
+                  v-if="kind === 'photo'"
+                  :key="`${info.photoId}:${version}`"
+                  ref="photoText"
+                  :photo-id="info.photoId"
+                />
+                <LocationMap
+                  v-if="location"
+                  v-model:open="locationOpen"
+                  :latitude="location[1]"
+                  :longitude="location[0]"
+                  :active="showDetails && !locationClosing"
+                  :ready="openingSettled"
+                />
+                <MediaCategoryEditor
+                  :key="`category:${info.photoId}:${version}`"
+                  :photo-id="info.photoId"
+                  @changed="emit('changed', { type: 'category', photo: info })"
+                />
+                <details v-collapse class="group">
+                  <summary :class="rowTrigger">
+                    <DetailRowLabel :icon="Fingerprint" label="File IDs" />
+                  </summary>
+                  <dl
+                    :class="[
+                      rowBody,
+                      'grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-xs',
+                    ]"
+                  >
+                    <dt class="text-muted-foreground">Token</dt>
+                    <dd class="break-all">{{ info.token }}</dd>
+                    <dt class="text-muted-foreground">UUID</dt>
+                    <dd class="break-all">{{ info.photoUuid }}</dd>
+                  </dl>
+                </details>
+              </div>
               <div class="flex flex-col gap-3 px-5 py-5 md:px-6">
                 <label class="flex items-center gap-3 text-sm">
                   <span class="flex flex-1 flex-col">
@@ -1568,23 +1866,6 @@ const overlay = 'dark text-foreground'
                     ><Copy aria-hidden="true" /> Copy</Button
                   >
                 </div>
-                <details v-collapse class="group text-sm">
-                  <summary
-                    class="text-muted-foreground hover:text-foreground flex cursor-pointer list-none items-center gap-1 text-xs transition-colors [&::-webkit-details-marker]:hidden"
-                  >
-                    Technical details
-                    <ChevronRight
-                      class="size-3 transition-transform group-open:rotate-90"
-                      aria-hidden="true"
-                    />
-                  </summary>
-                  <dl class="text-muted-foreground mt-2 space-y-1 text-xs">
-                    <dt class="text-foreground font-medium">Token</dt>
-                    <dd class="break-all">{{ info.token }}</dd>
-                    <dt class="text-foreground font-medium">UUID</dt>
-                    <dd class="break-all">{{ info.photoUuid }}</dd>
-                  </dl>
-                </details>
               </div>
             </div>
           </div>

@@ -5,12 +5,17 @@ import (
 	"context"
 	"fmt"
 	"io"
+	mimetype "mime"
 	"net/http"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"time"
 
+	dbpkg "github.com/WiscWebGroup/photoly/photoly_server/internal/db"
+	dbgen "github.com/WiscWebGroup/photoly/photoly_server/internal/db/gen"
+	"github.com/WiscWebGroup/photoly/photoly_server/internal/storage"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -32,60 +37,43 @@ func Day(t *time.Time) any {
 	return t.Format("2006-01-02")
 }
 
-const (
-	NsCols    = "ns_id, ns_name, ns_parent_id, user_id"
-	PhotoCols = "photo_id, photo_name, upload_date, format, ns_id, visibility, token, photo_uuid, user_id"
-)
-
-func NsMap(r pgx.Row) (map[string]any, error) {
-	var id int64
-	var name *string
-	var parent, uid *int64
-	if err := r.Scan(&id, &name, &parent, &uid); err != nil {
-		return nil, err
-	}
-	return map[string]any{"nsId": id, "nsName": name, "nsParentId": parent, "userId": uid}, nil
+// NsJSON is the wire shape of a namespace row.
+func NsJSON(n dbgen.Namespace) map[string]any {
+	return map[string]any{"nsId": n.NsID, "displayOrder": n.DisplayOrder, "nsName": n.NsName, "nsParentId": n.NsParentID, "userId": n.UserID, "sourceId": n.SourceID, "sourceType": n.SourceType, "isMount": n.IsMount, "canMove": !n.IsMount && n.NsParentID != nil && *n.NsParentID != -1, "canRename": !n.IsMount && n.NsParentID != nil && *n.NsParentID != -1, "canDelete": !n.IsMount && n.NsParentID != nil && *n.NsParentID != -1}
 }
 
-func PhotoMap(r pgx.Row) (map[string]any, error) {
-	var id int64
-	var name, format, token, puuid *string
-	var up *time.Time
-	var ns, vis, uid *int64
-	if err := r.Scan(&id, &name, &up, &format, &ns, &vis, &token, &puuid, &uid); err != nil {
-		return nil, err
+// NsListJSON maps namespace rows; the result is never nil (JSON []).
+func NsListJSON(rows []dbgen.Namespace) []map[string]any {
+	out := make([]map[string]any, len(rows))
+	for i, n := range rows {
+		out[i] = NsJSON(n)
 	}
-	return map[string]any{"photoId": id, "photoName": name, "uploadDate": ISO(up), "format": format,
-		"nsId": ns, "visibility": vis, "token": token, "photoUuid": puuid, "userId": uid}, nil
+	return out
 }
 
-// Rows maps every row of a query; the result is never nil (JSON []).
-func Rows(ctx context.Context, db DB, f func(pgx.Row) (map[string]any, error), sql string, args ...any) ([]map[string]any, error) {
-	rows, err := db.Query(ctx, sql, args...)
-	if err != nil {
-		return nil, err
+// PhotoJSON is the wire shape of a photo row.
+func PhotoJSON(p dbgen.Photo) map[string]any {
+	return map[string]any{"photoId": p.PhotoID, "photoName": p.PhotoName, "uploadDate": ISO(p.UploadDate), "format": p.Format,
+		"nsId": p.NsID, "visibility": p.Visibility, "token": p.Token, "photoUuid": p.PhotoUuid, "userId": p.UserID, "sourceId": p.SourceID}
+}
+
+// PhotoListJSON maps photo rows; the result is never nil (JSON []).
+func PhotoListJSON(rows []dbgen.Photo) []map[string]any {
+	out := make([]map[string]any, len(rows))
+	for i, p := range rows {
+		out[i] = PhotoJSON(p)
 	}
-	defer rows.Close()
-	out := []map[string]any{}
-	for rows.Next() {
-		m, err := f(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, m)
-	}
-	return out, rows.Err()
+	return out
 }
 
 // Owned is BaseService.owned: the key must exist and belong to uid, else Biz(failure, code).
-func Owned(ctx context.Context, db DB, table, pk string, key int64, ok bool, uid int64, failure any, code int) error {
+func Owned(ctx context.Context, db DB, table string, key int64, ok bool, uid int64, failure any, code int) error {
 	if ok && InInt32(key) {
-		var owner *int64
-		err := db.QueryRow(ctx, "SELECT user_id FROM "+table+" WHERE "+pk+"=$1", key).Scan(&owner)
+		owner, err := dbpkg.Owner(ctx, db, table, key)
 		if err != nil && err != pgx.ErrNoRows {
 			return err
 		}
-		if err == nil && owner != nil && *owner == uid {
+		if err == nil && owner == uid {
 			return nil
 		}
 	}
@@ -102,30 +90,22 @@ var assetSuffixes = []string{"_preview.jpg", "_live.mov", "_live.mp4"}
 func DeletePhotos(ctx context.Context, tx pgx.Tx, f *Files, root string, u *LockedUser, ids []int64) (int, error) {
 	count := 0
 	for _, id := range ids {
-		var puuid, format string
-		if err := tx.QueryRow(ctx, `SELECT photo_uuid, format FROM photo WHERE photo_id=$1`, id).Scan(&puuid, &format); err != nil {
+		q := dbgen.New(tx)
+		paths, err := storage.AssetPaths(ctx, tx, root, id)
+		if err != nil {
 			return 0, err
 		}
-		names := []string{}
-		for _, s := range assetSuffixes {
-			names = append(names, puuid+s)
-		}
-		names = append(names, puuid+"."+format, puuid+"_thumbnail."+format)
-		for _, n := range names {
-			p, err := MediaPath(root, u.UUID, n)
-			if err != nil {
-				return 0, err
-			}
+		for _, p := range paths {
 			c, err := f.Remove(p)
 			if err != nil {
 				return 0, err
 			}
 			count += c
 		}
-		if _, err := tx.Exec(ctx, `DELETE FROM photo_media WHERE photo_id=$1`, id); err != nil {
+		if err := q.DeletePhotoMedia(ctx, id); err != nil {
 			return 0, err
 		}
-		if _, err := tx.Exec(ctx, `DELETE FROM photo WHERE photo_id=$1`, id); err != nil {
+		if err := q.DeletePhoto(ctx, id); err != nil {
 			return 0, err
 		}
 	}
@@ -134,17 +114,22 @@ func DeletePhotos(ctx context.Context, tx pgx.Tx, f *Files, root string, u *Lock
 
 // ServeFile is controllers.common.binary for an existing file.
 func ServeFile(w http.ResponseWriter, r *http.Request, path, mime, download string) {
-	fh, err := os.Open(path)
-	st, e2 := os.Stat(path)
-	if err != nil || e2 != nil || !st.Mode().IsRegular() {
+	storage.Fetch(path)
+	fh, err := storage.OpenFile(path)
+	if err != nil {
 		w.WriteHeader(404)
 		return
 	}
 	defer fh.Close()
+	st, e2 := fh.Stat()
+	if e2 != nil || !st.Mode().IsRegular() {
+		w.WriteHeader(404)
+		return
+	}
 	w.Header().Set("Content-Type", mime)
 	w.Header().Set("Cache-Control", "private, no-store")
 	if download != "" {
-		w.Header().Set("Content-Disposition", "attachment; filename="+download)
+		w.Header().Set("Content-Disposition", mimetype.FormatMediaType("attachment", map[string]string{"filename": download}))
 	}
 	http.ServeContent(w, r, "", st.ModTime(), fh)
 }
@@ -154,11 +139,20 @@ func ServeFile(w http.ResponseWriter, r *http.Request, path, mime, download stri
 type Entry struct {
 	Path, Name string
 	ID         int64
+	Dir        bool
 }
 
 // ServeArchive is LocalStorage.archive + binary(download.zip). Any missing source is 404.
 func ServeArchive(w http.ResponseWriter, r *http.Request, entries []Entry) {
-	tmp, err := os.CreateTemp("", "photoly-zip-")
+	ServeArchiveNamed(w, r, entries, "download.zip")
+}
+func ServeArchiveNamed(w http.ResponseWriter, r *http.Request, entries []Entry, downloadName string) {
+	tempDir, err := filepath.EvalSymlinks(os.TempDir())
+	if err != nil {
+		http.Error(w, "temporary directory unavailable", 500)
+		return
+	}
+	tmp, err := os.CreateTemp(tempDir, "photoly-zip-")
 	if err != nil {
 		http.Error(w, "internal error", 500)
 		return
@@ -168,7 +162,25 @@ func ServeArchive(w http.ResponseWriter, r *http.Request, entries []Entry) {
 	zw := zip.NewWriter(tmp)
 	names := map[string]bool{}
 	for _, e := range entries {
-		st, err := os.Stat(e.Path)
+		if r.Context().Err() != nil {
+			return
+		}
+		if e.Name == "" || strings.Contains(e.Name, "\\") || strings.HasPrefix(e.Name, "/") || path.Clean(e.Name) != e.Name || strings.HasPrefix(e.Name, "../") {
+			http.Error(w, "invalid archive path", 400)
+			return
+		}
+		if e.Dir {
+			if _, err := zw.CreateHeader(&zip.FileHeader{Name: e.Name + "/", Method: zip.Store}); err != nil {
+				http.Error(w, "archive failed", 500)
+				return
+			}
+			continue
+		}
+		if err := storage.FetchError(r.Context(), e.Path); err != nil {
+			http.Error(w, "archive source unavailable", 404)
+			return
+		}
+		st, err := os.Lstat(e.Path)
 		if err != nil || !st.Mode().IsRegular() {
 			w.WriteHeader(404)
 			return
@@ -186,12 +198,12 @@ func ServeArchive(w http.ResponseWriter, r *http.Request, entries []Entry) {
 		names[name] = true
 		hdr := &zip.FileHeader{Name: name, Method: zip.Deflate, Modified: st.ModTime()}
 		fw, err := zw.CreateHeader(hdr)
-		src, e2 := os.Open(e.Path)
+		src, e2 := storage.OpenFile(e.Path)
 		if err != nil || e2 != nil {
 			w.WriteHeader(404)
 			return
 		}
-		_, cerr := io.Copy(fw, src)
+		_, cerr := io.Copy(fw, &archiveReader{r, src})
 		src.Close()
 		if cerr != nil {
 			w.WriteHeader(404)
@@ -202,5 +214,31 @@ func ServeArchive(w http.ResponseWriter, r *http.Request, entries []Entry) {
 		http.Error(w, "internal error", 500)
 		return
 	}
-	ServeFile(w, r, tmp.Name(), "application/octet-stream", "download.zip")
+	ServeFile(w, r, tmp.Name(), "application/zip", downloadName)
+}
+
+type archiveReader struct {
+	request *http.Request
+	src     io.Reader
+}
+
+func (r *archiveReader) Read(p []byte) (int, error) {
+	if e := r.request.Context().Err(); e != nil {
+		return 0, e
+	}
+	return r.src.Read(p)
+}
+
+// RemoveUserFiles also removes unindexed files and empty directories.
+func RemoveUserFiles(f *Files, root, uuid string) error {
+	for _, parts := range [][]string{{uuid}, {".assets", uuid}, {".remote", uuid}} {
+		p, e := storage.SafePath(root, parts...)
+		if e != nil {
+			return e
+		}
+		if _, e = f.Remove(p); e != nil {
+			return e
+		}
+	}
+	return nil
 }

@@ -4,21 +4,24 @@ import (
 	"context"
 	"net/http"
 	"os"
+	"path/filepath"
 	"slices"
 	"sort"
 	"strconv"
 	"strings"
 
+	dbgen "github.com/WiscWebGroup/photoly/photoly_server/internal/db/gen"
+	"github.com/WiscWebGroup/photoly/photoly_server/internal/storage"
 	"github.com/WiscWebGroup/photoly/photoly_server/internal/user/legacy"
 	"github.com/jackc/pgx/v5"
 )
 
 func (s *svc) nsRoot(w http.ResponseWriter, r *http.Request, uid int64) (any, error) {
-	m, err := legacy.NsMap(s.a.Pool.QueryRow(r.Context(), `SELECT `+legacy.NsCols+` FROM namespace WHERE user_id=$1 AND ns_parent_id=-1 LIMIT 1`, uid))
+	ns, err := dbgen.New(s.a.Pool).GetRootNamespace(r.Context(), uid)
 	if err == pgx.ErrNoRows {
 		return legacy.Res{V: nil, Code: 200}, nil
 	}
-	return legacy.Res{V: m, Code: 200}, err
+	return legacy.Res{V: legacy.NsJSON(ns), Code: 200}, err
 }
 
 func (s *svc) nsChildren(w http.ResponseWriter, r *http.Request, uid int64) (any, error) {
@@ -30,13 +33,12 @@ func (s *svc) nsChildren(w http.ResponseWriter, r *http.Request, uid int64) (any
 	if ok {
 		arg = &pid
 	}
-	rows, err := legacy.Rows(r.Context(), s.a.Pool, legacy.NsMap, `SELECT `+legacy.NsCols+` FROM namespace
-		WHERE user_id=$1 AND ns_parent_id IS NOT DISTINCT FROM $2::int8 ORDER BY ns_id`, uid, arg)
-	return legacy.Res{V: rows, Code: 200}, err
+	rows, err := dbgen.New(s.a.Pool).ListChildNamespaces(r.Context(), dbgen.ListChildNamespacesParams{UserID: uid, ParentID: arg})
+	return legacy.Res{V: legacy.NsListJSON(rows), Code: 200}, err
 }
 
 func (s *svc) owned(ctx context.Context, db legacy.DB, id int64, ok bool, uid int64, failure any) error {
-	return legacy.Owned(ctx, db, "namespace", "ns_id", id, ok, uid, failure, 400)
+	return legacy.Owned(ctx, db, "namespace", id, ok, uid, failure, 400)
 }
 
 func (s *svc) nsName(w http.ResponseWriter, r *http.Request, uid int64) (any, error) {
@@ -48,8 +50,7 @@ func (s *svc) nsName(w http.ResponseWriter, r *http.Request, uid int64) (any, er
 	if err := s.owned(ctx, s.a.Pool, id, ok, uid, -1); err != nil {
 		return nil, err
 	}
-	var name *string
-	err = s.a.Pool.QueryRow(ctx, `SELECT ns_name FROM namespace WHERE ns_id=$1`, id).Scan(&name)
+	name, err := dbgen.New(s.a.Pool).GetNamespaceName(ctx, id)
 	return legacy.Res{V: name, Code: 200}, err
 }
 
@@ -107,20 +108,11 @@ func (t *tally) list() []map[string]any {
 
 func newTally() *tally { return &tally{map[string]string{}, map[string]int{}} }
 
-func fileSize(p string) (int64, error) {
-	st, err := os.Stat(p)
-	if err != nil {
-		return 0, err
-	}
-	return st.Size(), nil
-}
+func fileSize(p string) (int64, error) { return storage.Size(p) }
 
 func isFile(p string) (int64, bool) {
-	st, err := os.Stat(p)
-	if err != nil || !st.Mode().IsRegular() {
-		return 0, false
-	}
-	return st.Size(), true
+	n, err := storage.Size(p)
+	return n, err == nil
 }
 
 func (s *svc) nsDetails(w http.ResponseWriter, r *http.Request, uid int64) (any, error) {
@@ -132,35 +124,23 @@ func (s *svc) nsDetails(w http.ResponseWriter, r *http.Request, uid int64) (any,
 	if err := s.owned(ctx, s.a.Pool, id, true, uid, -1); err != nil {
 		return nil, err
 	}
-	var nsName *string
-	var uuid string
-	var folders int64
-	const cte = `WITH RECURSIVE d(ns_id) AS (SELECT ns_id FROM namespace WHERE ns_id=$1 AND user_id=$2
-		UNION SELECT n.ns_id FROM namespace n JOIN d ON n.ns_parent_id=d.ns_id WHERE n.user_id=$2) `
-	if err := s.a.Pool.QueryRow(ctx, cte+`SELECT (SELECT ns_name FROM namespace WHERE ns_id=$1), (SELECT uuid FROM "user" WHERE user_id=$2), (SELECT count(*) FROM d)`, id, uid).Scan(&nsName, &uuid, &folders); err != nil {
-		return nil, err
-	}
-	rows, err := s.a.Pool.Query(ctx, cte+`SELECT p.photo_uuid, p.format, m.photo_id IS NOT NULL, e.f_photo_id IS NOT NULL,
-		e.extra_photo_camera, e.extra_photo_lens, e.extra_photo_gps_lat, e.extra_photo_gps_lon
-		FROM photo p LEFT JOIN photo_extra e ON e.f_photo_id=p.photo_id LEFT JOIN photo_media m ON m.photo_id=p.photo_id
-		WHERE p.user_id=$2 AND p.ns_id IN (SELECT ns_id FROM d) ORDER BY p.photo_id`, id, uid)
+	q := dbgen.New(s.a.Pool)
+	sum, err := q.GetNamespaceSummary(ctx, dbgen.GetNamespaceSummaryParams{NsID: id, UserID: uid})
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	nsName, uuid, folders := sum.NsName, sum.Uuid, sum.Folders
+	rows, err := q.ListNamespaceTreePhotos(ctx, dbgen.ListNamespaceTreePhotosParams{NsID: id, UserID: uid})
+	if err != nil {
+		return nil, err
+	}
 	var photos, videos, orig, thumb, missing int64
 	cams, lenses := newTally(), newTally()
 	type pk struct{ place, country string }
 	placeCount := map[pk]int{}
 	root := s.a.Cfg.UploadFolder
-	for rows.Next() {
-		var puuid, format string
-		var hasMedia, hasExtra bool
-		var cam, lens *string
-		var lat, lon *float64
-		if err := rows.Scan(&puuid, &format, &hasMedia, &hasExtra, &cam, &lens, &lat, &lon); err != nil {
-			return nil, err
-		}
+	for _, row := range rows {
+		puuid, format := row.PhotoUuid, row.Format
 		suffix := strings.ToLower(format)
 		if imageFormats[suffix] {
 			photos++
@@ -168,7 +148,7 @@ func (s *svc) nsDetails(w http.ResponseWriter, r *http.Request, uid int64) (any,
 		if videoFormats[suffix] {
 			videos++
 		}
-		path := func(n string) (string, error) { return legacy.MediaPath(root, uuid, n) }
+		path := func(n string) (string, error) { return legacy.MediaPath(r.Context(), s.a.Pool, root, uuid, n) }
 		p, err := path(puuid + "." + format)
 		if err != nil {
 			return nil, err
@@ -188,7 +168,7 @@ func (s *svc) nsDetails(w http.ResponseWriter, r *http.Request, uid int64) (any,
 		} else {
 			thumb += n
 		}
-		if hasMedia {
+		if row.HasMedia {
 			for _, sfx := range []string{"_preview.jpg", "_live.mov", "_live.mp4"} {
 				if p, err := path(puuid + sfx); err == nil {
 					if n, ok := isFile(p); ok {
@@ -197,16 +177,13 @@ func (s *svc) nsDetails(w http.ResponseWriter, r *http.Request, uid int64) (any,
 				}
 			}
 		}
-		if hasExtra && imageFormats[suffix] {
-			cams.add(cam)
-			lenses.add(lens)
-			if pl := places().nearest(lat, lon); pl != nil {
+		if row.HasExtra && imageFormats[suffix] {
+			cams.add(row.ExtraPhotoCamera)
+			lenses.add(row.ExtraPhotoLens)
+			if pl := places().nearest(row.ExtraPhotoGpsLat, row.ExtraPhotoGpsLon); pl != nil {
 				placeCount[pk{pl.Place, pl.Country}]++
 			}
 		}
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
 	}
 	keys := make([]pk, 0, len(placeCount))
 	for k := range placeCount {
@@ -236,111 +213,73 @@ func (s *svc) nsInsert(w http.ResponseWriter, r *http.Request, uid int64) (any, 
 		return nil, err
 	}
 	ctx := r.Context()
-	err = legacy.Atomic(ctx, s.a.Pool, s.a.Cfg.UploadFolder, uid, false, func(tx pgx.Tx, _ *legacy.Files, _ *legacy.LockedUser) error {
-		name, err := legacy.ValidName(data["nsName"], false)
-		if err != nil {
-			return err
+	var name string
+	var id int64
+	err = legacy.Atomic(ctx, s.a.Pool, s.a.Cfg.UploadFolder, uid, false, func(tx pgx.Tx, f *legacy.Files, u *legacy.LockedUser) error {
+		var e error
+		name, e = legacy.ValidName(data["nsName"], false)
+		if e != nil {
+			return e
 		}
 		pid, ok := legacy.Int(data["nsParentId"])
-		if err := s.owned(ctx, tx, pid, ok, uid, -1); err != nil {
-			return err
+		if e = s.owned(ctx, tx, pid, ok, uid, -1); e != nil {
+			return e
 		}
-		_, err = tx.Exec(ctx, `INSERT INTO namespace(ns_name,ns_parent_id,user_id) VALUES ($1,$2,$3)`, name, pid, uid)
-		return err
+		id, name, e = storage.CreateFolder(ctx, tx, f.Files, s.a.Cfg.UploadFolder, uid, pid, name)
+		return e
 	})
-	if err != nil {
-		return nil, err
-	}
-	return legacy.Changed(1, 1), nil
+	return legacy.Res{V: map[string]any{"nsId": id, "nsName": name}, Code: 200}, err
 }
 
 func parentOf(ctx context.Context, db legacy.DB, id int64) (parent int64, name string, err error) {
-	var p *int64
-	var n *string
-	err = db.QueryRow(ctx, `SELECT ns_parent_id, ns_name FROM namespace WHERE ns_id=$1`, id).Scan(&p, &n)
-	if p != nil {
-		parent = *p
+	ns, err := dbgen.New(db).GetNamespace(ctx, id)
+	if ns.NsParentID != nil {
+		parent = *ns.NsParentID
 	}
-	if n != nil {
-		name = *n
+	if ns.NsName != nil {
+		name = *ns.NsName
 	}
-	return
+	return parent, name, err
 }
 
+func (s *svc) changeFolder(r *http.Request, uid int64, rename bool) (any, error) {
+	data, err := legacy.Body(r)
+	if err != nil {
+		return nil, err
+	}
+	ctx := r.Context()
+	id, ok := legacy.Int(data["nsId"])
+	var name string
+	err = legacy.Atomic(ctx, s.a.Pool, s.a.Cfg.UploadFolder, uid, false, func(tx pgx.Tx, f *legacy.Files, u *legacy.LockedUser) error {
+		if e := s.owned(ctx, tx, id, ok, uid, -1); e != nil {
+			return e
+		}
+		var parent int64
+		var requested string
+		if rename {
+			var e error
+			requested, e = legacy.ValidName(data["nsName"], false)
+			if e != nil {
+				return e
+			}
+		} else {
+			pid, present := legacy.Int(data["nsParentId"])
+			if e := s.owned(ctx, tx, pid, present, uid, -1); e != nil {
+				return e
+			}
+			parent = pid
+		}
+		var e error
+		name, e = storage.RehomeFolder(ctx, tx, f.Files, s.a.Cfg.UploadFolder, uid, id, parent, requested)
+		return e
+	})
+	return legacy.Res{V: map[string]any{"nsId": id, "nsName": name}, Code: 200}, err
+}
 func (s *svc) nsRename(w http.ResponseWriter, r *http.Request, uid int64) (any, error) {
-	data, err := legacy.Body(r)
-	if err != nil {
-		return nil, err
-	}
-	ctx := r.Context()
-	err = legacy.Atomic(ctx, s.a.Pool, s.a.Cfg.UploadFolder, uid, false, func(tx pgx.Tx, _ *legacy.Files, _ *legacy.LockedUser) error {
-		id, ok := legacy.Int(data["nsId"])
-		if err := s.owned(ctx, tx, id, ok, uid, -1); err != nil {
-			return err
-		}
-		if p, _, err := parentOf(ctx, tx, id); err != nil {
-			return err
-		} else if p == -1 {
-			return legacy.Bad()
-		}
-		name, err := legacy.ValidName(data["nsName"], false)
-		if err != nil {
-			return err
-		}
-		_, err = tx.Exec(ctx, `UPDATE namespace SET ns_name=$2 WHERE ns_id=$1`, id, name)
-		return err
-	})
-	if err != nil {
-		return nil, err
-	}
-	return legacy.Changed(1, 1), nil
+	return s.changeFolder(r, uid, true)
 }
-
 func (s *svc) nsMove(w http.ResponseWriter, r *http.Request, uid int64) (any, error) {
-	data, err := legacy.Body(r)
-	if err != nil {
-		return nil, err
-	}
-	ctx := r.Context()
-	err = legacy.Atomic(ctx, s.a.Pool, s.a.Cfg.UploadFolder, uid, false, func(tx pgx.Tx, _ *legacy.Files, _ *legacy.LockedUser) error {
-		id, ok := legacy.Int(data["nsId"])
-		if err := s.owned(ctx, tx, id, ok, uid, -1); err != nil {
-			return err
-		}
-		pid, ok := legacy.Int(data["nsParentId"])
-		if err := s.owned(ctx, tx, pid, ok, uid, -1); err != nil {
-			return err
-		}
-		if p, _, err := parentOf(ctx, tx, id); err != nil {
-			return err
-		} else if p == -1 {
-			return legacy.Bad()
-		}
-		seen := map[int64]bool{id: true}
-		for cur := pid; ; {
-			if seen[cur] {
-				return legacy.Bad()
-			}
-			seen[cur] = true
-			p, _, err := parentOf(ctx, tx, cur)
-			if err != nil {
-				return err
-			}
-			if p == -1 {
-				break
-			}
-			if err := s.owned(ctx, tx, p, true, uid, -1); err != nil {
-				return err
-			}
-			cur = p
-		}
-		_, err = tx.Exec(ctx, `UPDATE namespace SET ns_parent_id=$2 WHERE ns_id=$1`, id, pid)
-		return err
-	})
-	if err != nil {
-		return nil, err
-	}
-	return legacy.Changed(1, 1), nil
+	return s.changeFolder(r, uid, false)
 }
 
 func (s *svc) nsTrace(w http.ResponseWriter, r *http.Request, uid int64) (any, error) {
@@ -363,7 +302,12 @@ func (s *svc) nsTrace(w http.ResponseWriter, r *http.Request, uid int64) (any, e
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, map[string]any{"nsId": id, "nsName": name})
+		row, err := dbgen.New(s.a.Pool).GetNamespace(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, legacy.NsJSON(row))
+		_ = name
 		if p == -1 {
 			break
 		}
@@ -402,34 +346,33 @@ func (s *svc) tree(ctx context.Context, db legacy.DB, uid, id int64) ([]node, er
 		}
 		seen[n.id] = true
 		out = append(out, n)
-		rows, err := db.Query(ctx, `SELECT ns_id, ns_name FROM namespace WHERE user_id=$1 AND ns_parent_id=$2 ORDER BY ns_id`, uid, n.id)
+		children, err := dbgen.New(db).ListChildNamespaceNames(ctx, dbgen.ListChildNamespaceNamesParams{UserID: uid, ParentID: n.id})
 		if err != nil {
 			return nil, err
 		}
 		names := map[string]bool{}
-		for rows.Next() {
-			var cid int64
-			var cname *string
-			if err := rows.Scan(&cid, &cname); err != nil {
-				rows.Close()
+		for _, c := range children {
+			var enabled bool
+			if err := db.QueryRow(ctx, `SELECT s.enabled FROM namespace n JOIN storage_source s ON s.id=n.source_id WHERE n.ns_id=$1`, c.NsID).Scan(&enabled); err != nil {
 				return nil, err
 			}
+			if !enabled {
+				continue
+			}
 			var v any
-			if cname != nil {
-				v = *cname
+			if c.NsName != nil {
+				v = *c.NsName
 			}
 			nm, err := legacy.ValidName(v, false)
 			if err != nil {
-				rows.Close()
 				return nil, err
 			}
 			if names[nm] {
-				nm += " (" + itoa(cid) + ")"
+				nm += " (" + itoa(c.NsID) + ")"
 			}
 			names[nm] = true
-			stack = append(stack, node{cid, n.path + "/" + nm})
+			stack = append(stack, node{c.NsID, n.path + "/" + nm})
 		}
-		rows.Close()
 	}
 	return out, nil
 }
@@ -452,34 +395,53 @@ func (s *svc) nsDelete(w http.ResponseWriter, r *http.Request, uid int64) (any, 
 		} else if p == -1 {
 			return legacy.Bad()
 		}
+		var mount bool
+		if err := tx.QueryRow(ctx, `SELECT is_mount FROM namespace WHERE ns_id=$1`, id).Scan(&mount); err != nil {
+			return err
+		}
+		if mount {
+			return legacy.Err("protected_folder", 400)
+		}
+		dir, source, err := storage.Folder(ctx, tx, root, id)
+		if err != nil {
+			return err
+		}
+		if err = storage.LockSource(ctx, tx, source); err != nil {
+			return err
+		}
 		tree, err := s.tree(ctx, tx, uid, id)
 		if err != nil {
 			return err
 		}
 		for i := len(tree) - 1; i >= 0; i-- {
-			rows, err := tx.Query(ctx, `SELECT photo_id FROM photo WHERE user_id=$1 AND ns_id=$2 ORDER BY photo_id`, uid, tree[i].id)
+			q := dbgen.New(tx)
+			ids, err := q.ListPhotoIDsInNamespace(ctx, dbgen.ListPhotoIDsInNamespaceParams{UserID: uid, NsID: tree[i].id})
 			if err != nil {
 				return err
 			}
-			var ids []int64
-			for rows.Next() {
-				var pid int64
-				if err := rows.Scan(&pid); err != nil {
-					rows.Close()
-					return err
-				}
-				ids = append(ids, pid)
-			}
-			rows.Close()
 			n, err := legacy.DeletePhotos(ctx, tx, f, root, u, ids)
 			if err != nil {
 				return err
 			}
 			count += n
-			if _, err := tx.Exec(ctx, `DELETE FROM namespace WHERE ns_id=$1`, tree[i].id); err != nil {
+			if err := q.DeleteNamespace(ctx, tree[i].id); err != nil {
 				return err
 			}
 			count++
+		}
+		if source.Kind == "local" {
+			if _, err = f.Remove(dir); err != nil {
+				return err
+			}
+		}
+		if source.Tree() {
+			d, e := storage.TreeSource(source)
+			if e != nil {
+				return e
+			}
+			if e = f.TreeRemove(ctx, d, dir, ""); e != nil {
+				return e
+			}
 		}
 		return nil
 	})
@@ -495,59 +457,153 @@ func (s *svc) nsDownload(w http.ResponseWriter, r *http.Request, uid int64) (any
 	if err != nil {
 		return nil, err
 	}
-	if err := s.owned(ctx, s.a.Pool, id, ok, uid, -1); err != nil {
+	if err = s.owned(ctx, s.a.Pool, id, ok, uid, -1); err != nil {
 		return nil, err
 	}
-	var uuid string
-	if err := s.a.Pool.QueryRow(ctx, `SELECT uuid FROM "user" WHERE user_id=$1`, uid).Scan(&uuid); err != nil {
+	uuidp, err := dbgen.New(s.a.Pool).GetUserUUID(ctx, uid)
+	if err != nil {
 		return nil, err
 	}
-	tree, err := s.tree(ctx, s.a.Pool, uid, id)
+	uuid := deref(uuidp)
+	nodes, err := s.tree(ctx, s.a.Pool, uid, id)
 	if err != nil {
 		return nil, err
 	}
 	var entries []legacy.Entry
-	for _, n := range tree {
-		rows, err := s.a.Pool.Query(ctx, `SELECT p.photo_id, p.photo_uuid, p.photo_name, p.format, coalesce(m.live,false)
-			FROM photo p LEFT JOIN photo_media m ON m.photo_id=p.photo_id WHERE p.user_id=$1 AND p.ns_id=$2 ORDER BY p.photo_id`, uid, n.id)
+	localCovered := map[int64]bool{}
+	for _, n := range nodes {
+		dir, source, err := storage.Folder(ctx, s.a.Pool, s.a.Cfg.UploadFolder, n.id)
 		if err != nil {
 			return nil, err
 		}
-		for rows.Next() {
-			var pid int64
-			var puuid, format string
-			var pname *string
-			var live bool
-			if err := rows.Scan(&pid, &puuid, &pname, &format, &live); err != nil {
-				rows.Close()
-				return nil, err
+		if source.Kind == "local" {
+			expected, e := dbgen.New(s.a.Pool).ListNamespaceDownloadPhotos(ctx, dbgen.ListNamespaceDownloadPhotosParams{UserID: uid, NsID: n.id})
+			if e != nil {
+				return nil, e
 			}
-			var v any
-			if pname != nil {
-				v = *pname
+			for _, item := range expected {
+				roles := []string{"original"}
+				if item.Live {
+					roles = append(roles, "live_original")
+				}
+				for _, role := range roles {
+					p, e := storage.Resolve(ctx, s.a.Pool, s.a.Cfg.UploadFolder, uuid, item.PhotoUuid, role)
+					if e != nil {
+						return nil, e
+					}
+					if _, e = os.Lstat(p); e != nil {
+						return nil, legacy.Err("archive_source_missing", 404)
+					}
+				}
 			}
-			nm, err := legacy.ValidName(v, false)
+			if localCovered[source.ID] {
+				continue
+			}
+			localCovered[source.ID] = true
+			err = filepath.WalkDir(dir, func(p string, d os.DirEntry, e error) error {
+				if e != nil {
+					return e
+				}
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
+				if d.Name() == storage.SystemDirectory {
+					if d.IsDir() {
+						return filepath.SkipDir
+					}
+					return nil
+				}
+				if d.Type()&os.ModeSymlink != 0 {
+					return nil
+				}
+				if !d.IsDir() && !d.Type().IsRegular() {
+					return nil
+				}
+				rel, e := filepath.Rel(dir, p)
+				if e != nil {
+					return e
+				}
+				name := n.path
+				if rel != "." {
+					name += "/" + filepath.ToSlash(rel)
+				}
+				entries = append(entries, legacy.Entry{Path: p, Name: name, Dir: d.IsDir()})
+				return nil
+			})
 			if err != nil {
-				rows.Close()
 				return nil, err
 			}
-			p, err := legacy.MediaPath(s.a.Cfg.UploadFolder, uuid, puuid+"."+format)
+		} else if source.Tree() {
+			if localCovered[source.ID] {
+				continue
+			}
+			localCovered[source.ID] = true
+			d, e := storage.TreeSource(source)
+			if e != nil {
+				return nil, e
+			}
+			temp, e := os.MkdirTemp("", "photoly-dav-archive-")
+			if e != nil {
+				return nil, e
+			}
+			defer os.RemoveAll(temp)
+			entries = append(entries, legacy.Entry{Name: n.path, Dir: true})
+			e = d.Walk(ctx, dir, func(item storage.TreeEntry) error {
+				rel := strings.TrimPrefix(strings.TrimPrefix(item.Path, dir), "/")
+				name := n.path + "/" + rel
+				if item.Directory {
+					entries = append(entries, legacy.Entry{Name: name, Dir: true})
+					return nil
+				}
+				out, e := os.CreateTemp(temp, "asset-")
+				if e != nil {
+					return e
+				}
+				e = d.CopyTo(ctx, item.Path, out, item)
+				closeErr := out.Close()
+				if e != nil {
+					return e
+				}
+				if closeErr != nil {
+					return closeErr
+				}
+				entries = append(entries, legacy.Entry{Path: out.Name(), Name: name})
+				return nil
+			})
+			if e != nil {
+				return nil, e
+			}
+		} else {
+			entries = append(entries, legacy.Entry{Name: n.path, Dir: true})
+			rows, err := dbgen.New(s.a.Pool).ListNamespaceDownloadPhotos(ctx, dbgen.ListNamespaceDownloadPhotosParams{UserID: uid, NsID: n.id})
 			if err != nil {
-				rows.Close()
 				return nil, err
 			}
-			entries = append(entries, legacy.Entry{Path: p, Name: n.path + "/" + nm + "." + format, ID: pid})
-			if live {
-				lp, err := legacy.MediaPath(s.a.Cfg.UploadFolder, uuid, puuid+"_live.mov")
+			for _, row := range rows {
+				name := deref(row.PhotoName) + "." + row.Format
+				p, err := storage.Resolve(ctx, s.a.Pool, s.a.Cfg.UploadFolder, uuid, row.PhotoUuid, "original")
 				if err != nil {
-					rows.Close()
 					return nil, err
 				}
-				entries = append(entries, legacy.Entry{Path: lp, Name: n.path + "/" + nm + ".mov", ID: pid})
+				entries = append(entries, legacy.Entry{Path: p, Name: n.path + "/" + name, ID: row.PhotoID})
+				if row.Live {
+					p, err = storage.Resolve(ctx, s.a.Pool, s.a.Cfg.UploadFolder, uuid, row.PhotoUuid, "live_original")
+					if err != nil {
+						return nil, err
+					}
+					var liveName string
+					if err = s.a.Pool.QueryRow(ctx, `SELECT coalesce(nullif(display_name,''),$2) FROM media_asset WHERE photo_id=$1 AND role='live_original'`, row.PhotoID, deref(row.PhotoName)+"_live.mov").Scan(&liveName); err != nil {
+						return nil, err
+					}
+					entries = append(entries, legacy.Entry{Path: p, Name: n.path + "/" + liveName, ID: row.PhotoID})
+				}
 			}
 		}
-		rows.Close()
 	}
-	legacy.ServeArchive(w, r, entries)
+	name := "root.zip"
+	if len(nodes) > 0 {
+		name = filepath.Base(nodes[0].path) + ".zip"
+	}
+	legacy.ServeArchiveNamed(w, r, entries, name)
 	return legacy.Done{}, nil
 }

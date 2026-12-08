@@ -1,13 +1,15 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { onMounted, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import AuthField from '@/components/auth/AuthField.vue'
 import AuthSubmit from '@/components/auth/AuthSubmit.vue'
+import { useDemo } from '@/composables/useDemo'
 import { useWarning } from '@/composables/useWarning'
 import { http } from '@/lib/http'
 import { useAuthStore } from '@/stores/auth'
 
 const router = useRouter()
+const route = useRoute()
 const auth = useAuthStore()
 const { warning, show } = useWarning()
 
@@ -15,7 +17,36 @@ const email = ref('')
 const password = ref('')
 const loading = ref(false)
 
-const goHome = () => router.push('/home/HomePart')
+// The public demo shares one account, so pre-fill it.
+const demo = useDemo()
+watch(
+  () => demo.enabled,
+  (on) => {
+    if (on && !email.value && !password.value) {
+      email.value = demo.email
+      password.value = demo.password
+    }
+  },
+  { immediate: true },
+)
+
+const goHome = async () => {
+  try {
+    const { data } = await http.get('/maintenance/status')
+    if (data.t?.mode !== 'off' && data.t?.mode) return router.push('/thepersonincharge/maintenance')
+  } catch {
+    /* use the normal library route if status is unavailable */
+  }
+  const redirect = route.query.redirect
+  if (
+    typeof redirect === 'string' &&
+    redirect.startsWith('/') &&
+    !redirect.startsWith('//') &&
+    router.resolve(redirect).meta.requiresAuth
+  )
+    return router.replace(redirect)
+  return router.push('/home/HomePart')
+}
 
 async function login() {
   if (loading.value) return
@@ -70,6 +101,12 @@ onMounted(async () => {
         {{ warning }}
       </p>
     </Transition>
+    <p
+      v-if="demo.enabled"
+      class="rounded-[10px] border border-teal-300/30 bg-teal-300/10 px-3.5 py-2.5 text-teal-100"
+    >
+      Shared demo account, pre-filled. Uploads are wiped every few hours.
+    </p>
     <AuthField
       v-model="email"
       label="Email"

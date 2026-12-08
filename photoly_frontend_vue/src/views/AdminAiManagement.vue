@@ -166,9 +166,7 @@ async function save() {
     }
   }
   const keys = [
-    'search_enabled',
-    'new_user_default',
-    'smart_tag_enabled',
+    'placement_people',
     'placement_image',
     'placement_text',
     'browser_text_model',
@@ -203,24 +201,6 @@ function recommended() {
 }
 function enableAi() {
   void admin.operate('ai.enable', undefined, selectedProvider.value || undefined)
-}
-async function feature(key: 'search_enabled' | 'smart_tag_enabled', event: Event) {
-  if (!status.value) return
-  const input = event.target as HTMLInputElement
-  const generation = status.value.settings.generation
-  const saved = await admin.save(generation, { [key]: input.checked })
-  if (!saved && status.value) input.checked = status.value.settings[key]
-  if (
-    saved &&
-    status.value?.settings.generation === generation + 1 &&
-    draft.value &&
-    original.value
-  ) {
-    // An immediate feature toggle must not discard an unsaved resource draft.
-    const update = { generation: generation + 1, [key]: status.value.settings[key] }
-    Object.assign(draft.value, update)
-    Object.assign(original.value, update)
-  }
 }
 const stage = computed(() => aiStartupStage(status.value))
 const stageLabels: Record<string, string> = {
@@ -265,7 +245,7 @@ const time = (value: string | null | undefined) => (value ? new Date(value).toLo
 </script>
 <template>
   <AdminLayout wide>
-    <PageHeader title="AI Management" description="Search, Smart Tag and background processing.">
+    <PageHeader title="AI Management" description="Search, Smart Organization and background processing.">
       <span
         v-if="status"
         class="bg-card flex h-9 items-center gap-2 rounded-full border px-3.5 text-sm"
@@ -379,36 +359,14 @@ const time = (value: string | null | undefined) => (value ? new Date(value).toLo
             <p v-if="!runtime?.online" role="status" class="text-sm">
               Offline or unknown. Startup will continue when the AI services are available.
             </p>
-            <div class="flex flex-wrap gap-5 border-t pt-4">
-              <label class="flex items-center gap-2 text-sm font-medium"
-                ><input
-                  type="checkbox"
-                  class="accent-primary size-4"
-                  :checked="status.settings.search_enabled"
-                  :disabled="locked"
-                  aria-label="AI Search"
-                  @change="feature('search_enabled', $event)"
-                />AI Search</label
-              >
-              <label class="flex items-center gap-2 text-sm font-medium"
-                ><input
-                  type="checkbox"
-                  class="accent-primary size-4"
-                  :checked="status.settings.smart_tag_enabled"
-                  :disabled="locked"
-                  aria-label="Smart Tag"
-                  @change="feature('smart_tag_enabled', $event)"
-                />Smart Tag</label
-              >
-            </div>
-            <p class="text-xs text-muted-foreground">
+            <p class="border-t pt-4 text-xs text-muted-foreground">
               Pause AI releases model memory and preserves your index and preferences. Individual
               access is managed in
               <router-link
                 class="text-primary font-medium hover:underline"
                 to="/thepersonincharge/usermanage"
                 >User Management</router-link
-              >; Smart Tag also requires user opt-in.
+              >; People and Smart Organization also require user opt-in.
             </p>
           </section>
           <AdminInferenceCard
@@ -572,17 +530,8 @@ const time = (value: string | null | undefined) => (value ? new Date(value).toLo
                       and image queries; natural language search is unchanged.
                     </p>
                   </div>
-                  <label class="flex items-center gap-2 text-sm"
-                    ><input
-                      v-model="draft.new_user_default"
-                      class="accent-primary size-4"
-                      type="checkbox"
-                      aria-label="Enable AI for new users"
-                    />Enable AI for new users</label
-                  >
                   <p class="text-xs text-muted-foreground">
-                    New-user defaults affect future accounts only. Pause AI before changing compute
-                    threads. Disk and VRAM guards remain active.
+                    Pause AI before changing compute threads. Disk and VRAM guards remain active.
                   </p>
                 </div>
               </details>
@@ -687,9 +636,9 @@ const time = (value: string | null | undefined) => (value ? new Date(value).toLo
                 becomes ready.
               </p>
             </div>
-            <div v-if="status.smartTag" class="text-sm" aria-label="Smart Tag progress">
+            <div v-if="status.smartTag" class="text-sm" aria-label="Smart Organization progress">
               <p>
-                Smart Tag: {{ status.smartTag.processed }} / {{ status.smartTag.total }} media
+                Smart Organization: {{ status.smartTag.processed }} / {{ status.smartTag.total }} media
                 inspected · {{ status.smartTag.failed }} failed
               </p>
               <p v-if="status.smartTag.reason">{{ smartReason(status.smartTag.reason) }}</p>
