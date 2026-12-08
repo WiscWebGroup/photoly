@@ -72,6 +72,9 @@ func (s *Service) reconcileSource(ctx context.Context, snap *sourceSnapshot) err
 		if e := storage.LockSource(ctx, tx, source); e != nil {
 			return e
 		}
+		if _, e := tx.Exec(ctx, `SELECT id FROM storage_source WHERE id=$1 FOR UPDATE`, sid); e != nil {
+			return e
+		}
 		current, e := storage.GetSource(ctx, tx, sid)
 		if e != nil {
 			return e
@@ -317,7 +320,7 @@ func (s *Service) reconcileSource(ctx context.Context, snap *sourceSnapshot) err
 				continue
 			}
 			old := byPhotoPath[path]
-			if old != nil && old.identity == ent.identity && old.size == ent.size && old.mtime == ent.mtime && old.version == ent.version && !snap.force && (snap.tree == nil || ent.version != "" || ent.mtime != 0) {
+			if old != nil && old.identity == ent.identity && old.size == ent.size && old.mtime == ent.mtime && old.version == ent.version && (!snap.force || snap.published[path]) && snap.pairs[path] == "" && (snap.tree == nil || ent.version != "" || ent.mtime != 0) {
 				seenPhotos[old.id] = true
 				if old.missing != 0 {
 					if _, e = tx.Exec(ctx, `UPDATE photo SET missing_scans=0 WHERE photo_id=$1`, old.id); e != nil {
@@ -443,6 +446,15 @@ func (s *Service) reconcileSource(ctx context.Context, snap *sourceSnapshot) err
 			}
 			seenPhotos[old.id] = true
 		}
+		for path, identifier := range snap.pairIdentifiers {
+			ns, ok := currentDirs[filepath.Dir(path)]
+			if !ok || snap.failures[path] != "" {
+				continue
+			}
+			if _, e = tx.Exec(ctx, `UPDATE photo_media m SET content_identifier=$4 FROM photo p WHERE p.photo_id=m.photo_id AND p.source_id=$1 AND p.ns_id=$2 AND p.file_name=$3 AND m.content_identifier IS DISTINCT FROM $4`, sid, ns, filepath.Base(path), identifier); e != nil {
+				return e
+			}
+		}
 		if e = s.commitScanAttachments(ctx, tx, f, u, snap, currentDirs); e != nil {
 			return e
 		}
@@ -551,7 +563,8 @@ func (s *Service) indexDerivatives(ctx context.Context, tx pgx.Tx, f *Files, u U
 			return e
 		}
 	}
-	if _, err = tx.Exec(ctx, `INSERT INTO photo_media(photo_id,animated,has_preview) VALUES($1,$2,$3) ON CONFLICT(photo_id) DO UPDATE SET animated=EXCLUDED.animated,has_preview=EXCLUDED.has_preview`, pid, prep.Animated, prep.Preview != ""); err != nil {
+	ident, _ := prep.Meta["ContentIdentifier"].(string)
+	if _, err = tx.Exec(ctx, `INSERT INTO photo_media(photo_id,animated,has_preview,content_identifier) VALUES($1,$2,$3,$4) ON CONFLICT(photo_id) DO UPDATE SET animated=EXCLUDED.animated,has_preview=EXCLUDED.has_preview,content_identifier=EXCLUDED.content_identifier`, pid, prep.Animated, prep.Preview != "", ident); err != nil {
 		return err
 	}
 	if _, err = tx.Exec(ctx, `DELETE FROM photo_extra WHERE f_photo_id=$1`, pid); err != nil {

@@ -12,8 +12,9 @@ let loadedKey = ''
 let observer: IntersectionObserver | undefined
 onMounted(() => {
   observer = new IntersectionObserver(
-    ([entry]) => {
-      visible.value = !!entry?.isIntersecting
+    // One callback can carry several queued changes; the last one is current.
+    (entries) => {
+      visible.value = !!entries.at(-1)?.isIntersecting
     },
     { rootMargin: '150px' },
   )
@@ -25,7 +26,8 @@ watch(
   async (_, __, cleanup) => {
     const key = `${props.month}:${props.order}:${props.revision}`
     if (!visible.value || loadedKey === key) return
-    ids.value = []
+    // A newer revision of the same month keeps its thumbnails until the refetch lands.
+    if (!loadedKey.startsWith(`${props.month}:${props.order}:`)) ids.value = []
     const controller = new AbortController()
     cleanup(() => controller.abort())
     failed.value = false

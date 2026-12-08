@@ -316,3 +316,24 @@ func (f *Files) pin(p string) {
 		cacheMu.Unlock()
 	}
 }
+
+// LocalUsageDelta counts only durable user files changed by this transaction.
+// Backups and remote caches are excluded. Call before Commit removes backups.
+func (f *Files) LocalUsageDelta(owner string) int64 {
+	size := func(p string) int64 {
+		if p == "" {
+			return 0
+		}
+		if st, err := os.Lstat(p); err == nil && st.Mode().IsRegular() {
+			return st.Size()
+		}
+		return 0
+	}
+	var delta int64
+	for p, backup := range f.before {
+		if Within(filepath.Join(f.Root, owner), p) || Within(filepath.Join(f.Root, ".assets", owner), p) {
+			delta += size(p) - size(backup)
+		}
+	}
+	return delta
+}

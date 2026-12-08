@@ -54,6 +54,42 @@ type Cred struct {
 	Authorization *string
 }
 
+type DuplicateCandidate struct {
+	PhotoID        int64
+	UserID         *int64
+	SourceID       int64
+	NsID           *int64
+	FileName       string
+	PhotoName      *string
+	Format         *string
+	ContentVersion int64
+	Bytes          int32
+	StillHash      string
+	LiveHash       string
+	GroupKey       interface{}
+	Identity       interface{}
+}
+
+type DuplicateGroup struct {
+	UserID    *int64
+	GroupKey  interface{}
+	Count     int64
+	Version   string
+	KeptCount int64
+}
+
+type DuplicateIgnore struct {
+	UserID   int64
+	GroupKey string
+	Version  string
+}
+
+type DuplicateKeep struct {
+	PhotoID  int64
+	UserID   int64
+	Identity string
+}
+
 type EffectiveMediaCategory struct {
 	PhotoID  int64
 	UserID   *int64
@@ -71,12 +107,13 @@ type EmbeddingProfile struct {
 }
 
 type Gallery struct {
-	GaID       int64
-	GaName     *string
-	UserID     *int64
-	CreateDate *time.Time
-	CoverID    *int64
-	CoverColor *string
+	GaID        int64
+	GaName      *string
+	UserID      *int64
+	CreateDate  *time.Time
+	CoverID     *int64
+	CoverColor  *string
+	Description string
 }
 
 type GalleryPhoto struct {
@@ -148,6 +185,13 @@ type NamespacePhoto struct {
 	NpID    int64
 	NsID    *int64
 	PhotoID *int64
+}
+
+type NamespacePin struct {
+	UserID    int64
+	NsID      int64
+	Position  *int64
+	IsDefault bool
 }
 
 type PeopleEmbedding struct {
@@ -267,12 +311,13 @@ type PhotoExtra struct {
 }
 
 type PhotoMedium struct {
-	PhotoID    int64
-	Animated   bool
-	HasPreview bool
-	Live       bool
-	LiveStatus *string
-	LiveError  *string
+	PhotoID           int64
+	Animated          bool
+	HasPreview        bool
+	Live              bool
+	LiveStatus        *string
+	LiveError         *string
+	ContentIdentifier *string
 }
 
 type PhotoOcr struct {
@@ -355,6 +400,9 @@ type SmartPreference struct {
 	Checkpoint        []byte
 	Reason            *string
 	UpdatedAt         *time.Time
+	DevicesEnabled    bool
+	TripsEnabled      bool
+	DevicesDirty      bool
 }
 
 type StorageObservation struct {
@@ -478,6 +526,8 @@ type User struct {
 	StorageOverride bool
 	MaxStorageBytes *int64
 	UsedBytes       *int64
+	AiDenied        []string
+	AiSearchOff     bool
 }
 
 type UserAiPreference struct {

@@ -150,9 +150,7 @@ watch(
               @change="choose"
           /></label>
         </div>
-        <p class="text-muted-foreground text-xs">
-          No batch count limit · {{ bytesLabel(uploads.maxFileBytes) }} per file / ZIP
-        </p>
+        <p class="text-muted-foreground text-xs">No batch count or file size limit</p>
       </div>
       <p v-if="scanning" role="status" class="text-sm">Reading folder…</p>
       <div v-if="picked.length">
@@ -178,9 +176,7 @@ watch(
                 {{
                   !supportedUpload(item.path)
                     ? 'Will skip: unsupported type'
-                    : item.file.size > uploads.maxFileBytes
-                      ? 'Too large for one request'
-                      : bytesLabel(item.file.size)
+                    : bytesLabel(item.file.size)
                 }}
               </p>
             </div>

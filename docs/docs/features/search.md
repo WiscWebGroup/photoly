@@ -11,6 +11,12 @@ Smart Search is the default search mode. It has one text box and returns up to 1
 - Semantic results join them when available.
 - If semantic search fails, text results stay.
 
+## Turn AI search on or off
+
+AI search is on for each account until you turn it off in account settings, under **Smart Organization**. When it is off, you cannot search by description or load similar media, and Smart Search returns text matches only. Photos can still be processed for your other AI features.
+
+An administrator can block AI search for an account. You cannot turn a blocked feature on.
+
 ## Similar photos and videos
 
 Scroll down in the viewer to load **Similar photos and videos**.
@@ -19,6 +25,14 @@ Scroll down in the viewer to load **Similar photos and videos**.
 - If you return within 30 seconds, Photoly restores the list. After that, it starts collapsed.
 - If you keep viewing an item, its list does not expire.
 - **Back to top** collapses the list and clears the cache for that item.
+
+## Choose where AI runs
+
+Open account settings to inspect the available AI placement choices. When the administrator permits user choice, image indexing and text search can run in the browser or on the server. If a choice is fixed by the administrator, a user preference cannot override it.
+
+Browser processing downloads the pinned model assets when needed and requires a compatible browser with enough memory. Keep the app open while it indexes existing images. Closing the browser stops local work; it does not delete already stored vectors. Browser pending lists contain still images; video sampling remains a server task.
+
+Use the indexing action in the AI controls to request processing of existing media. Progress distinguishes browser-pending items from the server queue. Changing placement does not guarantee that every old item has been indexed already.
 
 ## How indexing works
 

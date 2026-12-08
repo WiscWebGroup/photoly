@@ -45,6 +45,9 @@ const metrics = computed(() => [
     <p class="text-muted-foreground text-xs">
       {{ labels[phase] || phase }}<span v-if="status.scanQueued"> · Scan queued</span>
     </p>
+    <p v-if="active" class="text-muted-foreground text-xs">
+      Processed photos appear as scanning continues.
+    </p>
     <Progress v-if="active" :model-value="progress" aria-label="Media indexing progress" />
     <dl class="space-y-2">
       <div v-for="metric in metrics" :key="metric.label" class="flex items-center gap-2.5">

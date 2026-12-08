@@ -129,11 +129,10 @@ func (s *svc) signUp(w http.ResponseWriter, r *http.Request, _ int64) (any, erro
 			return legacy.Bad()
 		}
 		q := dbgen.New(tx)
-		aiDefault, _ := q.NewUserAIDefault(ctx)
 		now := legacy.Now()
 		var err error
 		uid, err = q.InsertUser(ctx, dbgen.InsertUserParams{UserName: name, Role: "user", Email: email, Password: legacy.HashPassword(password),
-			Uuid: legacy.NewUUID(), CreateDate: now, AiSearchEnabled: aiDefault})
+			Uuid: legacy.NewUUID(), CreateDate: now})
 		if err != nil {
 			return err
 		}

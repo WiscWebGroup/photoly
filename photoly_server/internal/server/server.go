@@ -7,16 +7,20 @@ import (
 	"errors"
 	"log"
 	"net/http"
+	"strings"
 	"time"
 
+	"github.com/WiscWebGroup/photoly/photoly_server/internal/ai"
 	"github.com/WiscWebGroup/photoly/photoly_server/internal/app"
 	"github.com/WiscWebGroup/photoly/photoly_server/internal/db"
 	"github.com/WiscWebGroup/photoly/photoly_server/internal/httpx"
+	"github.com/WiscWebGroup/photoly/photoly_server/internal/legal"
 	"github.com/WiscWebGroup/photoly/photoly_server/internal/migrations"
 	"github.com/WiscWebGroup/photoly/photoly_server/internal/session"
 	"github.com/WiscWebGroup/photoly/photoly_server/internal/storage"
 	"github.com/WiscWebGroup/photoly/photoly_server/internal/user/legacy"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 type ctxKey struct{}
@@ -39,11 +43,27 @@ func Migrate(ctx context.Context, cfg app.Config, migrationURL string) error {
 		return err
 	}
 	defer conn.Close(ctx)
-	return migrations.Seed(ctx, conn, cfg)
+	var fresh bool
+	if err := conn.QueryRow(ctx, `SELECT NOT EXISTS (SELECT 1 FROM "user")`).Scan(&fresh); err != nil {
+		return err
+	}
+	if err := migrations.Seed(ctx, conn, cfg); err != nil || !fresh {
+		return err
+	}
+	pool, err := pgxpool.New(ctx, migrationURL)
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+	return ai.EnableOnFreshInstall(ctx, pool)
 }
 
 // New builds the App and the root handler. openapi is served at /openapi.json.
 func New(ctx context.Context, cfg app.Config, openapi []byte) (*app.App, http.Handler, error) {
+	return newWithRouter(ctx, cfg, openapi, http.NewServeMux())
+}
+
+func newWithRouter(ctx context.Context, cfg app.Config, openapi []byte, mux app.Router) (*app.App, http.Handler, error) {
 	pool, err := db.Open(ctx, cfg.DatabaseURL, 60*time.Second)
 	if err != nil {
 		return nil, nil, err
@@ -66,7 +86,6 @@ func New(ctx context.Context, cfg app.Config, openapi []byte) (*app.App, http.Ha
 	store := session.Store{Pool: pool}
 	legacy.Sessions = store
 
-	mux := http.NewServeMux()
 	a := &app.App{Context: ctx, Cfg: cfg, Pool: pool, Mux: mux, StartedAt: time.Now(), BootID: legacy.NewUUID()}
 	a.Go(store.Sweep)
 	a.Go(func(ctx context.Context) { storage.SweepSources(ctx, pool, cfg.UploadFolder) })
@@ -115,11 +134,15 @@ func New(ctx context.Context, cfg app.Config, openapi []byte) (*app.App, http.Ha
 	}
 	// "/x/" and "/x" are the same route.
 	var h http.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if legal.Serve(w, r) {
+			return
+		}
 		if p := r.URL.Path; len(p) > 1 && p[len(p)-1] == '/' {
 			r.URL.Path = p[:len(p)-1]
 			r.URL.RawPath = ""
 		}
-		if cfg.MaxContentLength > 0 {
+		// Upload file bodies have no per-file size limit.
+		if cfg.MaxContentLength > 0 && !(r.Method == http.MethodPut && strings.HasPrefix(r.URL.Path, "/uploads/") && strings.HasSuffix(r.URL.Path, "/content")) {
 			r.Body = http.MaxBytesReader(w, r.Body, cfg.MaxContentLength)
 		}
 		mux.ServeHTTP(w, r)

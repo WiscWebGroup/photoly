@@ -8,6 +8,31 @@ import (
 	"testing"
 )
 
+func TestUserAISearchSwitch(t *testing.T) {
+	f := newLibraryTest(t)
+	searchOn := func() bool {
+		r := f.request("GET", "/ai/capabilities", "", nil)
+		var out struct {
+			T struct{ SearchOn, SearchAllowed bool }
+		}
+		if err := json.Unmarshal(r.Body.Bytes(), &out); err != nil || r.Code != 200 || !out.T.SearchAllowed {
+			t.Fatal(r.Code, r.Body.String(), err)
+		}
+		return out.T.SearchOn
+	}
+	if !searchOn() {
+		t.Fatal("AI search must start on")
+	}
+	r := f.request("PUT", "/ai/preference", "application/json", strings.NewReader(`{"search":false}`))
+	if r.Code != 200 || searchOn() {
+		t.Fatal("switch off not saved", r.Code, r.Body.String())
+	}
+	r = f.request("PUT", "/ai/preference", "application/json", strings.NewReader(`{"search":true,"image":"browser"}`))
+	if r.Code != 400 {
+		t.Fatal("mixed preference accepted", r.Code, r.Body.String())
+	}
+}
+
 func TestPeopleAccountSessionBoundary(t *testing.T) {
 	f := newLibraryTest(t)
 	var saved []byte
@@ -15,7 +40,7 @@ func TestPeopleAccountSessionBoundary(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer f.a.Pool.Exec(f.ctx, `UPDATE ai_control_state SET desired=$1 WHERE name='global'`, saved)
-	if _, err := f.a.Pool.Exec(f.ctx, `UPDATE ai_control_state SET desired=desired||'{"enabled":true,"people_enabled":true}' WHERE name='global'`); err != nil {
+	if _, err := f.a.Pool.Exec(f.ctx, `UPDATE ai_control_state SET desired=desired||'{"enabled":true}' WHERE name='global'`); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := f.a.Pool.Exec(f.ctx, `UPDATE "user" SET ai_search_enabled=true WHERE user_id=$1`, f.uid); err != nil {
@@ -74,7 +99,7 @@ func TestCachedFaceStillChecksVisibilityAndVersion(t *testing.T) {
 		t.Fatal(e)
 	}
 	defer f.a.Pool.Exec(f.ctx, `UPDATE ai_control_state SET desired=$1 WHERE name='global'`, saved)
-	f.a.Pool.Exec(f.ctx, `UPDATE ai_control_state SET desired=desired||'{"enabled":true,"people_enabled":true}' WHERE name='global'`)
+	f.a.Pool.Exec(f.ctx, `UPDATE ai_control_state SET desired=desired||'{"enabled":true}' WHERE name='global'`)
 	f.a.Pool.Exec(f.ctx, `UPDATE "user" SET ai_search_enabled=true WHERE user_id=$1`, f.uid)
 	f.ok("PATCH", "/ai/people/settings", map[string]any{"enabled": true})
 	pid := f.upload(f.root, "face.png")

@@ -1,0 +1,4 @@
+- Go tests need the `vector` extension and applied migrations first.
+- Check the highest existing migration number before adding one.
+- Commit titles use Conventional Commits: `type(scope): summary`, scope optional (e.g. `fix: ...`, `feat(ai): ...`).
+- Update the doc site (`docs/docs`) in the same change whenever behavior, defaults, settings, UI labels or the API change.

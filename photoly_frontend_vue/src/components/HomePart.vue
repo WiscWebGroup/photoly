@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
 import { watchDebounced } from '@vueuse/core'
 import { toast } from 'vue-sonner'
 import {
@@ -23,6 +23,8 @@ import {
   List,
   Loader2,
   Pencil,
+  Pin,
+  PinOff,
   Ellipsis,
   SquareCheck,
   Trash2,
@@ -83,18 +85,22 @@ import { photoUrl } from '@/lib/photoUrl'
 import { call, ApiError } from '@/lib/http'
 import { mediaKind } from '@/lib/media'
 import { cn } from '@/lib/utils'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
+import { useFolderPinsStore } from '@/stores/folderPins'
+import type { SourceHealth } from '@/composables/useSourceHealth'
 import { useUploadsStore } from '@/stores/uploads'
 import { useAuthStore } from '@/stores/auth'
 
 const uploads = useUploadsStore()
 const route = useRoute()
+const router = useRouter()
+const pins = useFolderPinsStore()
 
 const auth = useAuthStore()
 const folders = useFolders()
 const healthIds = computed(() => {
   const current = folders.current.value
-  if (current?.sourceType && current.sourceType !== 'local' && current.sourceId)
+  if (current?.sourceId && (current.sourceType !== 'local' || folders.path.value.length > 1))
     return [current.sourceId]
   return folders.children.value
     .filter((f) => f.isMount && f.sourceType !== 'local' && f.sourceId)
@@ -105,6 +111,50 @@ const folderHealth = computed(() => sourceHealth.states.value[folders.current.va
 
 const reorder = useFolderReorder(folders.children, folders.reorder, () =>
   toast.error('Could not save folder order. Please try again.'),
+)
+// While dragging, preview the would-be order with CSS `order` so siblings slide aside live.
+// The DOM itself must not move: detaching the handle would drop its pointer capture.
+const previewOrder = computed(() => {
+  const list = folders.children.value
+  const id = reorder.moving.value,
+    target = reorder.before.value
+  if (id === null || target === undefined) return null
+  const next = list.filter((f) => f.nsId !== id)
+  const at = target === null ? next.length : next.findIndex((f) => f.nsId === target)
+  next.splice(
+    at < 0 ? next.length : at,
+    0,
+    list.find((f) => f.nsId === id)!,
+  )
+  return new Map(next.map((f, i) => [f.nsId, i]))
+})
+// FLIP: siblings slide into their preview slots. (TransitionGroup skips this because `animate-rise` outlasts its move transition.)
+let lastRects = new Map<Element, DOMRect>()
+watch(
+  previewOrder,
+  () => {
+    lastRects = new Map(
+      [...(folderGrid.value?.children ?? [])].map((el) => [el, el.getBoundingClientRect()]),
+    )
+  },
+  { flush: 'pre' },
+)
+watch(
+  previewOrder,
+  () => {
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) return
+    for (const [el, from] of lastRects) {
+      const to = el.getBoundingClientRect()
+      const dx = from.left - to.left,
+        dy = from.top - to.top
+      if (dx || dy)
+        el.animate([{ transform: `translate(${dx}px, ${dy}px)` }, { transform: 'none' }], {
+          duration: 200,
+          easing: 'ease-out',
+        })
+    }
+  },
+  { flush: 'post' },
 )
 const library = usePhotos()
 const pageLoading = ref(true)
@@ -196,67 +246,95 @@ watchDebounced(
 )
 
 // --- Navigation ---------------------------------------------------------------------------------
+let navigation = 0
+onUnmounted(() => {
+  navigation++
+  folders.invalidate()
+  library.invalidate()
+})
 async function queryPhotos() {
+  const started = navigation
   pageError.value = false
   try {
     await library.loadByFolder(nsId.value)
-    mediaList.value?.updatePhotoList(library.photos.value)
+    if (started === navigation) mediaList.value?.updatePhotoList(library.photos.value)
   } catch {
+    if (started !== navigation) return
     pageError.value = true
-    toast.error('query photo Response Error!')
+    toast.error('Could not load photos. Please retry.')
   }
 }
 
-async function go(id: number, name = '') {
-  if (id === nsId.value) return
+function go(id: number, _name = '') {
+  return router.push({ path: '/home/HomePart', query: { folder: String(id) } })
+}
+
+async function loadLocation(value: unknown) {
+  const started = ++navigation
+  const id = typeof value === 'string' && /^[1-9]\d*$/.test(value) ? Number(value) : null
+  const useDefault = id !== null && pins.startupFolderId === id
+  pins.startupFolderId = null
+  folders.invalidate()
+  library.invalidate()
   selected.value = []
   pageLoading.value = true
   pageError.value = false
+  const active = () => started === navigation
+  async function open(root = false) {
+    if (root || id === null) await folders.openRoot()
+    else await folders.open(id)
+    if (!active()) return
+    if (useDefault && !root && folders.current.value?.sourceId) {
+      const states = await call<SourceHealth[]>({
+        url: '/user/storage/health',
+        params: { ids: String(folders.current.value.sourceId) },
+        timeout: 10000,
+      })
+      if (!active()) return
+      if (states.some((state) => state.state !== 'available'))
+        throw new Error('Storage unavailable')
+    }
+    mediaList.value?.updateNsId(nsId.value)
+    await library.loadByFolder(nsId.value)
+    if (active()) mediaList.value?.updatePhotoList(library.photos.value)
+  }
   try {
-    const opened = folders.open(id, name)
-    mediaList.value?.updateNsId(id)
-    await Promise.all([opened, queryPhotos()])
+    await open()
   } catch {
-    pageError.value = true
-    toast.error('query folder Response Error!')
+    if (!active()) return
+    if (useDefault) {
+      toast.error('Your default folder is unavailable. Opening Library.')
+      try {
+        await open(true)
+      } catch {
+        if (active()) pageError.value = true
+      }
+    } else {
+      pageError.value = true
+      toast.error('Could not load this folder. Please retry.')
+    }
   } finally {
-    pageLoading.value = false
+    if (active()) pageLoading.value = false
+  }
+  if (active() && !pageError.value && nsId.value > 0 && route.params.part === 'HomePart') {
+    // Canonicalize root/default entry so a refresh restores the actual current folder.
+    if (String(nsId.value) !== route.query.folder)
+      await router.replace({
+        path: '/home/HomePart',
+        query: { ...route.query, folder: String(nsId.value) },
+      })
   }
 }
 
-onMounted(async () => {
-  try {
-    if (route.query.folder && Number(route.query.folder) > 0)
-      await folders.open(Number(route.query.folder))
-    else await folders.openRoot()
-    mediaList.value?.updateNsId(nsId.value)
-    await queryPhotos()
-  } catch {
-    pageError.value = true
-    toast.error('get root folder Response Error!')
-  } finally {
-    pageLoading.value = false
-  }
-})
-
-async function retryContent() {
-  pageLoading.value = true
-  pageError.value = false
-  try {
-    if (nsId.value < 0) await folders.openRoot()
-    else await folders.refresh()
-    await queryPhotos()
-  } catch {
-    pageError.value = true
-  } finally {
-    pageLoading.value = false
-  }
+function retryContent() {
+  return loadLocation(route.query.folder)
 }
 
 /** Runs a folder mutation, then reports the outcome. Returns whether it succeeded. */
 async function mutate(action: () => Promise<unknown>, success: string, failure: string) {
   try {
     await action()
+    await pins.load(true).catch(() => {})
     toast.success(success)
     return true
   } catch {
@@ -522,12 +600,14 @@ useStorageRevision(
       await folders.refresh()
     } catch (e) {
       if (!(e instanceof ApiError) || ![400, 404, 409].includes(e.msgCode)) throw e
-      await folders.openRoot()
-      mediaList.value?.updateNsId(nsId.value)
+      await router.replace({ path: '/home/HomePart' })
+      return
     }
     await queryPhotos()
+    await pins.load(true).catch(() => {})
   },
   () =>
+    pageLoading.value ||
     selectMode.value ||
     !!selectedCount.value ||
     !!renaming.value ||
@@ -549,9 +629,12 @@ watch(
 )
 watch(
   () => route.query.folder,
-  async (value) => {
-    if (value && Number(value) > 0) await go(Number(value))
+  (value) => {
+    if (route.name === 'home' && route.params.part !== 'HomePart') return
+    if (Number(value) === nsId.value && !pageLoading.value && !pageError.value) return
+    void loadLocation(value)
   },
+  { immediate: true },
 )
 </script>
 
@@ -660,7 +743,7 @@ watch(
             >
           </p>
           <div
-            v-else-if="pageLoading || library.loading.value"
+            v-else-if="pageLoading"
             role="status"
             aria-label="Loading folder"
             class="flex justify-center py-10"
@@ -703,24 +786,27 @@ watch(
                 v-for="(folder, i) in folders.children.value"
                 :key="folder.nsId"
                 :data-order-id="folder.nsId"
-                :data-order-edge="
-                  reorder.before.value === folder.nsId
-                    ? 'before'
-                    : reorder.before.value === null && i === folders.children.value.length - 1
-                      ? 'after'
-                      : undefined
-                "
                 :class="[
-                  'animate-rise relative',
+                  'animate-rise group relative',
+                  reorder.moving.value === folder.nsId &&
+                    reorder.before.value !== undefined &&
+                    'z-20 opacity-80',
                   viewMode !== 'list' && 'flex w-36 shrink-0 sm:w-auto',
                   viewMode === 'compact' && 'compact-folder',
                 ]"
-                :style="{ animationDelay: `${Math.min(i, 12) * 30}ms` }"
+                :style="{
+                  animationDelay: `${Math.min(i, 12) * 30}ms`,
+                  order: previewOrder?.get(folder.nsId),
+                }"
               >
                 <button
                   type="button"
-                  class="folder-reorder-handle bg-card/90 text-muted-foreground hover:text-foreground absolute top-1 right-1 z-10 grid size-7 touch-none place-items-center rounded-md border shadow-xs outline-none focus-visible:ring-2 focus-visible:ring-primary"
-                  :class="reorder.moving.value === folder.nsId ? 'cursor-grabbing' : 'cursor-grab'"
+                  class="folder-reorder-handle text-foreground/55 hover:bg-background/85 hover:text-foreground focus-visible:ring-ring absolute top-1.5 right-1.5 z-10 grid size-7 touch-none place-items-center rounded-full opacity-0 transition-[opacity,background-color,color] duration-150 outline-none group-focus-within:opacity-100 group-hover:opacity-100 hover:shadow-sm hover:backdrop-blur-sm focus-visible:opacity-100 focus-visible:ring-2 [@media(hover:none)]:opacity-100"
+                  :class="
+                    reorder.moving.value === folder.nsId
+                      ? 'bg-background/85 text-foreground cursor-grabbing opacity-100 shadow-sm'
+                      : 'cursor-grab'
+                  "
                   :aria-label="`Reorder ${folder.nsName}`"
                   title="Drag to reorder; use arrow keys to adjust, Home or End to move to an edge"
                   :disabled="reorder.saving.value"
@@ -780,7 +866,8 @@ watch(
                           loading="lazy"
                           :class="[
                             'size-full object-cover transition-transform duration-300 group-hover:scale-[1.03]',
-                            k === 0 && 'row-span-2',
+                            (k === 0 || covers.get(folder.nsId)!.ids.length < 3) && 'row-span-2',
+                            covers.get(folder.nsId)!.ids.length === 1 && 'col-span-2',
                           ]"
                         />
                       </span>
@@ -819,7 +906,7 @@ watch(
                         >
                           <span
                             v-if="folder.isMount"
-                            class="mount-label mr-1 rounded px-1 text-xs"
+                            class="mount-label mr-1 w-fit rounded px-1 text-xs"
                             :class="mountColor(folder.sourceType)"
                             >{{ mountLabel(folder.sourceType) }}</span
                           ><span class="truncate font-medium" :title="folder.nsName">{{
@@ -870,6 +957,15 @@ watch(
                     </button>
                   </ContextMenuTrigger>
                   <ContextMenuContent>
+                    <ContextMenuItem
+                      :disabled="pins.saving"
+                      @select="
+                        pins.has(folder.nsId) ? pins.unpin(folder.nsId) : pins.pin(folder.nsId)
+                      "
+                    >
+                      <PinOff v-if="pins.has(folder.nsId)" /><Pin v-else />
+                      {{ pins.has(folder.nsId) ? 'Unpin' : 'Pin to sidebar' }}
+                    </ContextMenuItem>
                     <ContextMenuItem :disabled="folder.isMount" @select="selectFolder(folder)">
                       <SquareCheck /> {{ selected.includes(folder.nsId) ? 'Deselect' : 'Select' }}
                     </ContextMenuItem>
@@ -1067,38 +1163,6 @@ watch(
 </template>
 
 <style scoped>
-[data-order-edge]::after {
-  content: '';
-  position: absolute;
-  pointer-events: none;
-  z-index: 20;
-  background: var(--primary);
-  border-radius: 2px;
-  width: 3px;
-  top: 0;
-  bottom: 0;
-}
-[data-order-edge='before']::after {
-  left: -6px;
-}
-[data-order-edge='after']::after {
-  right: -6px;
-}
-[data-layout='list'] [data-order-edge]::after {
-  height: 3px;
-  width: auto;
-  left: 0;
-  right: 0;
-  bottom: auto;
-}
-[data-layout='list'] [data-order-edge='before']::after {
-  top: -3px;
-}
-[data-layout='list'] [data-order-edge='after']::after {
-  top: auto;
-  bottom: -3px;
-}
-
 .compact-folder {
   width: 72px;
 }

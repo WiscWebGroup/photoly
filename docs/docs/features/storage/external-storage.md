@@ -91,6 +91,19 @@ For SMB, transactions use the reserved `.photoly-system` directory inside the bi
 - Manual scan requests merge.
 - **Verify all content** requests hashing of media that looks unchanged.
 
+### Photos appear during scanning
+
+After discovery and the file-stability checks, processed media appears in small
+batches while the remaining files are still being indexed. The first ready photo
+is published immediately; subsequent batches publish every two seconds or 32
+items. A slow next file does not hold back a ready batch. Lists refresh
+automatically, deferring updates while you select or edit items.
+
+Live Photos can initially appear as still photos. Dynamic playback is attached
+when pairing is confirmed, without changing the photo ID. Completed batches
+survive an interrupted scan. Missing-file confirmation and ambiguous moves still
+wait for a complete, successful scan; a failed scan does not delete unseen files.
+
 ### What Photoly indexes
 
 - Photoly indexes empty directories and supported media directly.

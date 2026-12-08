@@ -4,14 +4,10 @@ SELECT setting_value FROM setting WHERE setting_name = @name::text;
 -- name: CountUsersByEmail :one
 SELECT count(*) FROM "user" WHERE lower(email) = @email::text;
 
--- name: NewUserAIDefault :one
-SELECT coalesce((desired->>'new_user_default')::boolean, false)::boolean
-FROM ai_control_state WHERE name = 'global';
-
 -- name: InsertUser :one
-INSERT INTO "user" (user_name, email, password, role, uuid, create_date, group_id, used_bytes, ai_search_enabled)
+INSERT INTO "user" (user_name, email, password, role, uuid, create_date, group_id, used_bytes)
 VALUES (@user_name, @email::text, @password::text, @role::text, @uuid::text, @create_date::timestamp,
-        (SELECT id FROM user_group WHERE is_default LIMIT 1), 0, @ai_search_enabled)
+        (SELECT id FROM user_group WHERE is_default LIMIT 1), 0)
 RETURNING user_id;
 
 -- name: InsertRootNamespace :exec

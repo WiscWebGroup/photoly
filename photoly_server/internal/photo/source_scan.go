@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,6 +12,7 @@ import (
 
 	"github.com/WiscWebGroup/photoly/photoly_server/internal/app"
 	"github.com/WiscWebGroup/photoly/photoly_server/internal/storage"
+	"github.com/jackc/pgx/v5"
 )
 
 type sourceSnapshot struct {
@@ -32,6 +32,12 @@ type sourceSnapshot struct {
 	deferredFailures     map[string]savedScanFailure
 	attachments          []*scanAttachment
 	tree                 storage.TreeStore
+	knownPaths           map[string]scanKnown
+	knownIdentities      map[string]bool
+	identityCounts       map[string]int
+	missingHashes        map[string]bool
+	published            map[string]bool
+	pairIdentifiers      map[string]string
 }
 
 func ScanWorker(ctx context.Context, a *app.App) {
@@ -113,6 +119,12 @@ func (s *Service) ScanSource(ctx context.Context, id int64) (err error) {
 	}
 	defer conn.Exec(context.WithoutCancel(ctx), `SELECT pg_advisory_unlock(482611,$1::integer)`, id)
 	snap := &sourceSnapshot{entries: map[string]diskEntry{}, prepared: map[string]*Prepared{}, originals: map[string]string{}, failures: map[string]string{}, pairs: map[string]string{}, livePreviews: map[string]string{}}
+	snap.knownPaths = map[string]scanKnown{}
+	snap.knownIdentities = map[string]bool{}
+	snap.identityCounts = map[string]int{}
+	snap.missingHashes = map[string]bool{}
+	snap.published = map[string]bool{}
+	snap.pairIdentifiers = map[string]string{}
 	snap.source, e = storage.GetSource(ctx, s.Pool, id)
 	if e != nil {
 		return e
@@ -146,7 +158,7 @@ func (s *Service) ScanSource(ctx context.Context, id int64) (err error) {
 			jobState = "error"
 			message = err.Error()
 		}
-		_, _ = s.Pool.Exec(context.WithoutCancel(ctx), `UPDATE storage_source SET scan_status=$2,scan_error=$3,scan_finished_at=now(),scan_requested=scan_requested OR $4,scan_phase=$5,scan_waiting=$6,full_scanned_at=CASE WHEN $7 THEN now() ELSE full_scanned_at END WHERE id=$1`, id, status, message, err != nil && err.Error() == "stale_scan_retry", phase, snap.waiting, snap.scope == "")
+		_, _ = s.Pool.Exec(context.WithoutCancel(ctx), `UPDATE storage_source SET scan_status=$2,scan_error=$3,scan_finished_at=now(),scan_requested=scan_requested OR $4,scan_phase=$5,scan_waiting=$6,full_scanned_at=CASE WHEN $7 THEN now() ELSE full_scanned_at END WHERE id=$1`, id, status, message, err != nil && err.Error() == "stale_scan_retry", phase, snap.waiting, err == nil && snap.scope == "")
 		_, _ = s.Pool.Exec(context.WithoutCancel(ctx), `UPDATE storage_scan_job SET state=$2,finished_at=now(),error=$3 WHERE id=$1`, snap.job.ID, jobState, message)
 	}()
 	snap.work, e = os.MkdirTemp("", "photoly-source-scan-")
@@ -294,27 +306,32 @@ func (s *Service) ScanSource(ctx context.Context, id int64) (err error) {
 	if e != nil {
 		return e
 	}
-	type known struct {
-		identity, hash, version string
-		size, mtime             int64
-	}
-	knownByID := map[string][]known{}
-	knownByPath := map[string]known{}
-	rows, e = s.Pool.Query(ctx, `WITH RECURSIVE dirs AS(SELECT ns_id,''::text AS path FROM namespace WHERE source_id=$1 AND (is_mount OR ns_parent_id=-1) UNION ALL SELECT n.ns_id,CASE WHEN d.path='' THEN n.ns_name ELSE d.path||'/'||n.ns_name END FROM namespace n JOIN dirs d ON n.ns_parent_id=d.ns_id WHERE n.source_id=$1) SELECT CASE WHEN d.path='' THEN p.file_name ELSE d.path||'/'||p.file_name END,p.fs_identity,p.fs_size,p.fs_mtime,coalesce(p.content_sha256,''),p.remote_version FROM photo p JOIN dirs d ON d.ns_id=p.ns_id WHERE p.source_id=$1`, id)
+	knownByID := map[string][]scanKnown{}
+	knownByPath := snap.knownPaths
+	rows, e = s.Pool.Query(ctx, `WITH RECURSIVE dirs AS(SELECT ns_id,''::text AS path FROM namespace WHERE source_id=$1 AND (is_mount OR ns_parent_id=-1) UNION ALL SELECT n.ns_id,CASE WHEN d.path='' THEN n.ns_name ELSE d.path||'/'||n.ns_name END FROM namespace n JOIN dirs d ON n.ns_parent_id=d.ns_id WHERE n.source_id=$1) SELECT CASE WHEN d.path='' THEN p.file_name ELSE d.path||'/'||p.file_name END,p.fs_identity,p.fs_size,p.fs_mtime,coalesce(p.content_sha256,''),p.remote_version,m.content_identifier FROM photo p LEFT JOIN photo_media m USING(photo_id) JOIN dirs d ON d.ns_id=p.ns_id WHERE p.source_id=$1`, id)
 	if e != nil {
 		return e
 	}
 	for rows.Next() {
 		var p string
-		var v known
-		if e = rows.Scan(&p, &v.identity, &v.size, &v.mtime, &v.hash, &v.version); e != nil {
+		var v scanKnown
+		if e = rows.Scan(&p, &v.identity, &v.size, &v.mtime, &v.hash, &v.version, &v.identifier); e != nil {
 			rows.Close()
 			return e
+		}
+		knownByPath[p] = v
+		if v.identity != "" {
+			snap.knownIdentities[v.identity] = true
+		}
+		if _, present := snap.entries[p]; !present && v.hash != "" {
+			snap.missingHashes[v.hash] = true
+		}
+		if ent, ok := snap.entries[p]; ok && v.identity == ent.identity && v.size == ent.size && v.mtime == ent.mtime && v.version == ent.version && v.identifier != nil {
+			snap.pairIdentifiers[p] = *v.identifier
 		}
 		if !snap.contains(p) {
 			continue
 		}
-		knownByPath[p] = v
 		if v.identity != "" {
 			knownByID[v.identity] = append(knownByID[v.identity], v)
 		}
@@ -331,7 +348,15 @@ func (s *Service) ScanSource(ctx context.Context, id int64) (err error) {
 	if e != nil {
 		return e
 	}
-	completed := 0
+	// Establish accurate usage once; individual batches account only for their delta.
+	if e = s.atomic(storage.ExclusiveUser(ctx), snap.source.UserID, true, func(tx pgx.Tx, u UserRow, f *Files) error { return nil }); e != nil {
+		return e
+	}
+	for _, ent := range snap.entries {
+		if ent.identity != "" {
+			snap.identityCounts[ent.identity]++
+		}
+	}
 	tasks := map[string]diskEntry{}
 	unchangedCount := 0
 	for p, ent := range snap.entries {
@@ -345,6 +370,8 @@ func (s *Service) ScanSource(ctx context.Context, id int64) (err error) {
 		delete(snap.deferredFailures, p)
 		old, exists := knownByPath[p]
 		if exists && !snap.force && old.identity == ent.identity && old.size == ent.size && old.mtime == ent.mtime && old.version == ent.version && (snap.tree == nil || ent.version != "" || ent.mtime != 0) {
+			ent.sha = old.hash
+			snap.entries[p] = ent
 			unchangedCount++
 			continue
 		}
@@ -364,82 +391,19 @@ func (s *Service) ScanSource(ctx context.Context, id int64) (err error) {
 		tasks[p] = ent
 	}
 	_, _ = s.Pool.Exec(ctx, `UPDATE storage_source SET scan_phase='processing',scan_total=$2,scan_waiting=$3,scan_unchanged=$4 WHERE id=$1`, id, len(tasks), snap.waiting, unchangedCount)
-	for p, ent := range tasks {
-		old := knownByPath[p]
-		filename := filepath.Join(snap.work, fmt.Sprintf("%d%s", completed, filepath.Ext(p)))
-		completed++
-		_, _ = s.Pool.Exec(ctx, `UPDATE storage_source SET scan_completed=$2,scan_retries=$3 WHERE id=$1`, id, completed-1, len(snap.failures))
-		out, e := os.Create(filename)
-		if e != nil {
-			return e
-		}
-		if snap.tree != nil {
-			e = snap.tree.CopyTo(ctx, p, out, ent.tree())
-		} else {
-			var in *os.File
-			in, e = storage.OpenFile(filepath.Join(snap.root, p))
-			if e == nil {
-				_, e = io.Copy(out, in)
-				in.Close()
-			}
-		}
-		closeErr := out.Close()
-		if e == nil {
-			e = closeErr
-		}
-		if e != nil {
-			snap.failures[p] = e.Error()
-			continue
-		}
-		if !snap.unchanged(ctx, p, ent) {
-			snap.failures[p] = "file_changed_during_scan"
-			continue
-		}
-		ent.sha, e = hashFile(filename)
-		if e != nil {
-			snap.failures[p] = e.Error()
-			continue
-		}
-		snap.entries[p] = ent
-		snap.originals[p] = filename
-		if ent.sha != old.hash {
-			prepDir := filepath.Join(snap.work, fmt.Sprintf("prepared-%d", completed))
-			if e = os.Mkdir(prepDir, 0700); e != nil {
-				return e
-			}
-			prep, e := s.Prepare(ctx, filename, prepDir)
-			if e != nil {
-				snap.failures[p] = e.Error()
-				continue
-			}
-			snap.prepared[p] = prep
-		}
-		if !snap.unchanged(ctx, p, ent) {
-			snap.failures[p] = "file_changed_during_processing"
-			continue
-		}
-		keepForLive := false
-		if prep := snap.prepared[p]; prep != nil {
-			ident, _ := prep.Meta["ContentIdentifier"].(string)
-			keepForLive = VideoFormats[suffixOf(p)] && ident != ""
-		}
-		for _, a := range snap.attachments {
-			if a.path == p || a.identity != "" && a.identity == ent.identity {
-				keepForLive = true
-			}
-		}
-		if !keepForLive {
-			_ = os.Remove(filename)
-			delete(snap.originals, p)
-		}
-		_, _ = s.Pool.Exec(ctx, `UPDATE storage_source SET scan_completed=$2 WHERE id=$1`, id, completed)
+	completed, e := s.processScanFiles(ctx, snap, tasks)
+	if e != nil {
+		return e
 	}
+	if e = s.loadLegacyPairIdentifiers(ctx, snap); e != nil {
+		return e
+	}
+
 	// Pair only unambiguous embedded identifiers. A shared basename never pairs
 	// unrelated files. The movie keeps its actual name and its own namespace.
 	type pairGroup struct{ still, movie []string }
 	groups := map[string]*pairGroup{}
-	for p, prep := range snap.prepared {
-		ident, _ := prep.Meta["ContentIdentifier"].(string)
+	for p, ident := range snap.pairIdentifiers {
 		if ident == "" || snap.failures[p] != "" {
 			continue
 		}

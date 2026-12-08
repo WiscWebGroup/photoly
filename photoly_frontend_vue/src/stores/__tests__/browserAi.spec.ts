@@ -1,12 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { webcrypto } from 'node:crypto'
-import { http, HttpResponse } from 'msw'
+import { delay, http, HttpResponse } from 'msw'
 import { API, ok, server } from '@/test/server'
 import { browserCapabilities, fakeRuntime } from '@/test/fakeBrowserAi'
 import { createBrowserAi } from '@/lib/browserAi'
 import { setSharedBrowserAi, useBrowserAiStore } from '../browserAi'
 import { useAuthStore } from '../auth'
 import { useUploadsStore } from '../uploads'
+import { watch } from 'vue'
 
 beforeEach(() => {
   vi.stubGlobal('createImageBitmap', vi.fn())
@@ -164,6 +165,44 @@ describe('indexing during upload', () => {
     expect(embeddings).toEqual([{ fingerprint: 'fp-1', vector: [0.6, 0.8, 0] }])
     expect(uploads.indexing).toMatchObject({ total: 1, done: 1, failed: 0 })
     expect(store.imageInBrowser).toBe(true)
+  })
+  it('counts the whole selection from the first indexed photo', async () => {
+    setup()
+    server.use(http.get(`${API}/ai/capabilities`, () => ok(browserCapabilities())))
+    const { uploads } = uploadFixtures()
+    // Later uploads finish after earlier photos are already indexed.
+    let sent = 0
+    server.use(
+      http.put(`${API}/uploads/:bid/items/:id/content`, async ({ params }) => {
+        await delay(sent++ * 50)
+        return ok({ id: params.id, state: 'ready' })
+      }),
+    )
+    const seen: string[] = []
+    watch(
+      () => uploads.indexing.done,
+      (done) => seen.push(`${done} of ${uploads.indexing.total}`),
+      { flush: 'sync' },
+    )
+    await uploads.enqueue(files(['a.jpg', 'b.jpg', 'c.jpg']))
+    await vi.waitFor(() => expect(uploads.indexing.done).toBe(3))
+    expect(seen).toEqual(['1 of 3', '2 of 3', '3 of 3'])
+  })
+  it('drops photos whose upload fails from the total', async () => {
+    setup()
+    server.use(http.get(`${API}/ai/capabilities`, () => ok(browserCapabilities())))
+    const { uploads } = uploadFixtures()
+    server.use(
+      http.put(`${API}/uploads/:bid/items/:id/content`, async ({ request, params }) =>
+        (await request.arrayBuffer()).byteLength > 1
+          ? HttpResponse.error()
+          : ok({ id: params.id, state: 'ready' }),
+      ),
+    )
+    await uploads.enqueue([...files(['a.jpg']), { file: new File(['xx'], 'b.jpg'), path: 'b.jpg' }])
+    await vi.waitFor(() => expect(uploads.indexing.done).toBe(1))
+    await vi.waitFor(() => expect(uploads.local.some((i) => i.state === 'failed')).toBe(true))
+    expect(uploads.indexing.total).toBe(1)
   })
   it('falls back to the server when the vector is rejected', async () => {
     setup()

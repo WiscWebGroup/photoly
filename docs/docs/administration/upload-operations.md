@@ -16,7 +16,7 @@ Before you deploy, read:
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `MAX_CONTENT_LENGTH` | 600 MiB | Size of each request |
+| `MAX_CONTENT_LENGTH` | 600 MiB | Size of each non-upload request; uploaded files have no size limit |
 | `UPLOAD_ZIP_MAX_BYTES` | 50 GB | Expanded ZIP content |
 | `UPLOAD_DISK_RESERVE_BYTES` | 512 MiB | Reserved free disk space |
 | `UPLOAD_TEMP_HOURS` | 24 | Retention of temporary sources |

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 
 	dbgen "github.com/WiscWebGroup/photoly/photoly_server/internal/db/gen"
@@ -57,18 +58,16 @@ func (p *People) preference(ctx context.Context, q Q, uid int64, lock bool) (Peo
 		return pref, nil, err
 	}
 	var permitted bool
-	if err = q.QueryRow(ctx, `SELECT ai_search_enabled FROM "user" WHERE user_id=$1`, uid).Scan(&permitted); err != nil {
+	if err = q.QueryRow(ctx, `SELECT ai_search_enabled AND NOT 'people'=ANY(ai_denied) FROM "user" WHERE user_id=$1`, uid).Scan(&permitted); err != nil {
 		return pref, nil, err
 	}
-	pref.Available = cfg.Bool("enabled") && cfg.Bool("people_enabled") && permitted
+	pref.Available = cfg.Bool("enabled") && permitted
 	pref.Visible = pref.Available && pref.Enabled
 	pref.Choosable = cfg.Str("placement_people") == "user"
 	pref.Placement = effectivePlacement(cfg.Str("placement_people"), pref.Placement)
 	switch {
 	case !cfg.Bool("enabled"):
 		pref.Reason = "ai_disabled"
-	case !cfg.Bool("people_enabled"):
-		pref.Reason = "people_disabled"
 	case !permitted:
 		pref.Reason = "ai_permission_required"
 	case !pref.Enabled:
@@ -159,6 +158,17 @@ func (p *People) clear(ctx context.Context, uid int64) (any, error) {
 	}
 	return map[string]bool{"cleared": true}, tx.Commit(ctx)
 }
+
+// blockers returns why face jobs may not start now. Browser placement runs inference on
+// the client, so server CPU and RAM don't gate it; disk still does (results are stored here).
+func (p *People) blockers(cfg Settings, placement string) []string {
+	reasons := p.policy.Decide(SystemUsage(p.root).toMap(), cfg).Reasons
+	if placement == "browser" {
+		reasons = slices.DeleteFunc(reasons, func(r string) bool { return r == "cpu_busy_or_unknown" || r == "memory_pressure" })
+	}
+	return reasons
+}
+
 func (p *People) status(ctx context.Context, uid int64) (any, error) {
 	pref, cfg, err := p.preference(ctx, p.pool, uid, false)
 	if err != nil {
@@ -166,10 +176,7 @@ func (p *People) status(ctx context.Context, uid int64) (any, error) {
 	}
 	waiting := pref.Reason
 	if waiting == "" {
-		decision := p.policy.Decide(SystemUsage(p.root).toMap(), cfg)
-		if !decision.Allowed {
-			waiting = strings.Join(decision.Reasons, ", ")
-		}
+		waiting = strings.Join(p.blockers(cfg, pref.Placement), ", ")
 		if waiting == "" {
 			if used, e := usage(ctx, p.pool); e == nil && max(used.Estimated+used.Reserved+int64(faceMaxCount)*faceStorageCharge, used.Physical) > cfg.Int("quota_bytes") {
 				waiting = "quota_exceeded"

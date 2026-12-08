@@ -26,7 +26,7 @@ The API is at `http://localhost:8384`. Swagger UI is at `/docs/`. The OpenAPI do
 ## Next steps
 
 - Add photos: [Uploads](../features/uploads.md).
-- Turn on semantic search: [AI management](../administration/ai-management.md). AI is off by default.
+- Manage semantic search: [AI management](../administration/ai-management.md). A new install starts with AI on.
 - Connect existing storage: [Real folders](../features/storage/real-folders.md) and [External storage](../features/storage/external-storage.md).
 - Check volumes and remote access: [Docker Compose](../install/docker-compose.md).
 - Check environment variables: [Configuration](../install/configuration.md).

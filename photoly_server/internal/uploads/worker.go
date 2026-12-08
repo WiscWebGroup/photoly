@@ -234,8 +234,6 @@ func (s *Service) expand(ctx context.Context, tx pgx.Tx, it *itemRow, b *batchRo
 		state, errc := "ready", (*string)(nil)
 		if !media[suffix(p)] {
 			state, errc = "skipped", ptr("unsupported_file_type")
-		} else if int64(e.UncompressedSize64) > s.Cfg.MaxContentLength {
-			state, errc = "failed", ptr("file_too_large")
 		}
 		old, err := s.item(ctx, tx, key)
 		if err != nil {

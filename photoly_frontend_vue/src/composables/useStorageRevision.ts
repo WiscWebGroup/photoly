@@ -49,6 +49,10 @@ async function deliver() {
   if (!hasSnapshot) return
   const revision = JSON.stringify(sources.value.map((s) => [s.sourceId, s.revision, s.enabled]))
   for (const sub of subscribers) {
+    // Remember the first observed version even while the initial folder load is
+    // busy. Otherwise a batch arriving during navigation becomes the baseline
+    // and its photos are never fetched until another revision arrives.
+    if (sub.revision === undefined) sub.revision = revision
     if (
       sub.busy() ||
       sub.refreshing ||
