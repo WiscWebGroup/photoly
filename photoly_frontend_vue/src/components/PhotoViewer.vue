@@ -1330,7 +1330,7 @@ const overlay = 'dark text-foreground'
                           :src="imageUrl"
                           :alt="info.photoName"
                           draggable="false"
-                          class="max-h-full max-w-full rounded-[2px] object-contain select-none"
+                          class="max-h-full max-w-full object-contain select-none"
                           @load="imageLoaded"
                           @error="mediaFailed"
                         />
