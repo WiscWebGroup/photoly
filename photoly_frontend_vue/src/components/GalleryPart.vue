@@ -497,7 +497,7 @@ onMounted(async () => {
                   </span>
                   <SmartBadge
                     :smart="g.smart"
-                    class="absolute top-3 left-3 border-0 bg-white/90 text-[#033633] shadow-xs"
+                    class="absolute top-3 left-3 border-0 bg-white/90! text-[#033633]! shadow-xs"
                   />
                 </button>
                 <DropdownMenu>
