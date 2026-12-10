@@ -87,7 +87,7 @@ func nilStr(p *string) any {
 // JSON is the legacy Photo projection (serialization.LEGACY_FIELDS['Photo']).
 func (p *Photo) JSON() map[string]any {
 	return map[string]any{"photoId": p.ID, "photoName": nilStr(p.Name), "uploadDate": optTime(p.UploadDate), "format": p.Format,
-		"nsId": nilInt(p.NsID), "visibility": nilInt(p.Visibility), "token": p.Token, "photoUuid": p.UUID, "userId": p.UserID, "sourceId": p.SourceID}
+		"contentVersion": p.ContentVersion, "nsId": nilInt(p.NsID), "visibility": nilInt(p.Visibility), "token": p.Token, "photoUuid": p.UUID, "userId": p.UserID, "sourceId": p.SourceID}
 }
 
 // Owned is BaseService.owned: the row must exist and belong to uid.

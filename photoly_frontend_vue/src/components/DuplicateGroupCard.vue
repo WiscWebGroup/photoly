@@ -160,7 +160,7 @@ onMounted(load)
           @click="emit('preview', member)"
         >
           <img
-            :src="photoUrl(member.photoId, 'renderThumbnail')"
+            :src="photoUrl(member.photoId, 'renderThumbnail', member.contentVersion)"
             :alt="member.fileName"
             class="size-full object-contain"
             loading="lazy"

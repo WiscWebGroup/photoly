@@ -249,7 +249,7 @@ onBeforeUnmount(() => {
             :src="
               mediaKind(hit.photo.format) === 'video'
                 ? videoIcon
-                : photoUrl(hit.photo.photoId, 'renderThumbnail')
+                : photoUrl(hit.photo.photoId, 'renderThumbnail', hit.photo.contentVersion)
             "
             :alt="hit.photo.photoName"
             loading="lazy"

@@ -10,7 +10,7 @@ let retry: ReturnType<typeof setTimeout> | undefined
 const kind = computed(() => mediaKind(props.format))
 const src = computed(
   () =>
-    `${photoUrl(props.photoId, 'renderThumbnail')}&contentVersion=${props.contentVersion ?? 0}&retry=${attempt.value}`,
+    `${photoUrl(props.photoId, 'renderThumbnail', props.contentVersion)}&retry=${attempt.value}`,
 )
 function failure() {
   failed.value = true
