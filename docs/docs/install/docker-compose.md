@@ -28,9 +28,11 @@ The frontend uses a same-origin `/api` proxy. Browser API requests follow the ad
 
 ## Reverse proxies and performance
 
-The `web` container compresses text responses (the app's scripts and styles, and API JSON such as photo lists) with gzip. Photos and videos are already compressed and are sent as they are. Browsers keep thumbnails and images in their cache; see [Media caching](../api.md#media-caching).
+The `web` container compresses text responses (the app's scripts and styles, and API JSON such as photo lists). Photos and videos are already compressed and are sent as they are. Browsers keep thumbnails and images in their cache; see [Media caching](../api.md#media-caching).
 
-If you put another reverse proxy in front of Photoly, keep the `Cache-Control`, `ETag` and `Last-Modified` headers of `/api` responses as they are. Serving over HTTPS with HTTP/2 also lets the browser fetch many thumbnails at once.
+Browsers that accept Brotli get it: scripts and styles are compressed at build time at the highest level, and API responses as they are sent. The in-browser AI engine, for example, downloads as about 3.9 MB with Brotli instead of 6.8 MB with gzip. Browsers ask for Brotli only over HTTPS or on `localhost`, so plain HTTP on a LAN address (`http://<server-address>:5200`) uses gzip.
+
+If you put another reverse proxy in front of Photoly, keep the `Cache-Control`, `ETag` and `Last-Modified` headers of `/api` responses as they are, and pass the browser's `Accept-Encoding` header through so the `web` container can choose Brotli. Serving over HTTPS with HTTP/2 also lets the browser fetch many thumbnails at once.
 
 ## AI
 
