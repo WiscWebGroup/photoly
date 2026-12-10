@@ -726,69 +726,98 @@ func (s *Service) userUUID(ctx context.Context, q DB, uid int64) (string, error)
 	return deref(u), err
 }
 
+// mediaFile is a file resolved for a media request.
+type mediaFile struct {
+	Path           string
+	ContentVersion int64
+	// Exact is false when a thumbnail request fell back to the original; such a
+	// response must not be cached as the thumbnail.
+	Exact bool
+}
+
+// mediaPhoto loads an owned, visible photo with the owner's UUID, preview flag and
+// video thumbnail state in one query (OwnedPhoto semantics: failure is a 400).
+func (s *Service) mediaPhoto(ctx context.Context, uid, photoID int64) (dbgen.GetMediaPhotoRow, error) {
+	if photoID > 0 && inInt32(photoID) {
+		r, err := dbgen.New(s.Pool).GetMediaPhoto(ctx, dbgen.GetMediaPhotoParams{PhotoID: photoID, UserID: uid})
+		if err == nil {
+			return r, nil
+		}
+		if err != pgx.ErrNoRows {
+			return r, err
+		}
+	}
+	return dbgen.GetMediaPhotoRow{}, Err(nil, 400)
+}
+
 // PhotoPath is PhotoService.path.
 func (s *Service) PhotoPath(ctx context.Context, uid, photoID int64, thumbnail bool) (string, error) {
-	p, err := s.OwnedPhoto(ctx, s.Pool, photoID, uid, nil, 400)
+	f, err := s.photoFile(ctx, uid, photoID, thumbnail)
+	return f.Path, err
+}
+
+func (s *Service) photoFile(ctx context.Context, uid, photoID int64, thumbnail bool) (mediaFile, error) {
+	m, err := s.mediaPhoto(ctx, uid, photoID)
 	if err != nil {
-		return "", err
+		return mediaFile{}, err
 	}
-	uu, err := s.userUUID(ctx, s.Pool, uid)
-	if err != nil {
-		return "", mediaAccessError(err)
-	}
+	return s.resolvePhotoFile(ctx, m, thumbnail)
+}
+
+func (s *Service) resolvePhotoFile(ctx context.Context, m dbgen.GetMediaPhotoRow, thumbnail bool) (mediaFile, error) {
+	p := photoFromRow(m.Photo)
+	uu := deref(m.UserUuid)
+	out := mediaFile{ContentVersion: p.ContentVersion, Exact: true}
 	path, err := s.MediaPath(ctx, s.Pool, uu, p.UUID, p.Format, thumbnail)
 	if err != nil {
-		return "", mediaAccessError(err)
+		return out, mediaAccessError(err)
 	}
 	if thumbnail && VideoFormats[strings.ToLower(p.Format)] {
-		var ready bool
-		err = s.Pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM video_thumbnail_job WHERE photo_id=$1 AND content_version=$2 AND state='ready')`, p.ID, p.ContentVersion).Scan(&ready)
-		if err != nil {
-			return "", err
-		}
-		if !ready || !isFile(path) {
-			return "", Err("thumbnail_unavailable", 404)
+		if !m.VideoThumbnailReady || !isFile(path) {
+			return out, Err("thumbnail_unavailable", 404)
 		}
 	}
 	if thumbnail && !isFile(path) {
 		if path, err = s.MediaPath(ctx, s.Pool, uu, p.UUID, p.Format, false); err != nil {
-			return "", mediaAccessError(err)
+			return out, mediaAccessError(err)
 		}
+		out.Exact = false
 	}
 	if err := storage.FetchError(ctx, path); err != nil {
-		return "", mediaAccessError(err)
+		return out, mediaAccessError(err)
 	}
 	if !regular(path) {
-		return "", Err("file_missing", 404)
+		return out, Err("file_missing", 404)
 	}
-	return path, nil
+	out.Path = path
+	return out, nil
 }
 
 func isFile(p string) bool { return storage.Fetch(p) && (fileSize(p) > 0 || regular(p)) }
 
 // PreviewPath is PhotoService.preview_path (HEIC covers use the generated JPEG).
 func (s *Service) PreviewPath(ctx context.Context, uid, photoID int64, thumbnail bool) (string, error) {
-	p, err := s.OwnedPhoto(ctx, s.Pool, photoID, uid, nil, 400)
+	f, err := s.previewFile(ctx, uid, photoID, thumbnail)
+	return f.Path, err
+}
+
+func (s *Service) previewFile(ctx context.Context, uid, photoID int64, thumbnail bool) (mediaFile, error) {
+	m, err := s.mediaPhoto(ctx, uid, photoID)
 	if err != nil {
-		return "", err
+		return mediaFile{}, err
 	}
-	if !thumbnail {
-		if has, err := dbgen.New(s.Pool).GetPhotoHasPreview(ctx, photoID); err == nil && has {
-			uu, err := s.userUUID(ctx, s.Pool, uid)
-			if err != nil {
-				return "", mediaAccessError(err)
-			}
-			ap, err := s.AssetPath(ctx, s.Pool, uu, p.UUID, "preview")
-			if err != nil {
-				return "", mediaAccessError(err)
-			}
-			if err := storage.FetchError(ctx, ap); err != nil {
-				return "", mediaAccessError(err)
-			}
-			return ap, nil
+	if !thumbnail && m.HasPreview {
+		p := photoFromRow(m.Photo)
+		ap, err := s.AssetPath(ctx, s.Pool, deref(m.UserUuid), p.UUID, "preview")
+		if err != nil {
+			return mediaFile{}, mediaAccessError(err)
 		}
+		if err := storage.FetchError(ctx, ap); err != nil {
+			return mediaFile{}, mediaAccessError(err)
+		}
+		return mediaFile{Path: ap, ContentVersion: p.ContentVersion, Exact: true}, nil
 	}
-	return s.PhotoPath(ctx, uid, photoID, thumbnail)
+	return s.resolvePhotoFile(ctx, m, thumbnail)
 }
 
 // SharedPath is PhotoService.shared_path: resolve from the database, never a client path.

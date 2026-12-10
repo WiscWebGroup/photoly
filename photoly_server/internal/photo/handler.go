@@ -7,6 +7,7 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"unicode"
 
@@ -102,8 +103,45 @@ func (s *Service) BinaryHandler(mode string, fn func(w http.ResponseWriter, r *h
 	}
 }
 
+// cachePolicy is the Cache-Control a served file gets.
+type cachePolicy int
+
+const (
+	// noStore keeps nothing in the browser (downloads and API-credential media).
+	noStore cachePolicy = iota
+	// revalidate lets the browser keep a copy but check it on every use; an unchanged
+	// file is answered with 304 Not Modified, and authorization is checked each time.
+	revalidate
+	// immutable is for URLs naming the current content version: they never change.
+	immutable
+)
+
+func (c cachePolicy) header() string {
+	switch c {
+	case revalidate:
+		return "private, no-cache"
+	case immutable:
+		return "private, max-age=31536000, immutable"
+	}
+	return "private, no-store"
+}
+
+// mediaCache picks the policy for a viewed file. The browser may keep it for good only
+// when the request names the current content version (contentVersion=N) and the file is
+// the derivative that was asked for, not a fallback.
+func mediaCache(r *http.Request, f mediaFile) cachePolicy {
+	if f.Exact && r.URL.Query().Get("contentVersion") == strconv.FormatInt(f.ContentVersion, 10) {
+		return immutable
+	}
+	return revalidate
+}
+
 // serveFile is controllers.common.binary: send_file(conditional=True) with no-store caching.
 func serveFile(w http.ResponseWriter, r *http.Request, path, mime, download string) error {
+	return serveFileCached(w, r, path, mime, download, noStore)
+}
+
+func serveFileCached(w http.ResponseWriter, r *http.Request, path, mime, download string, cache cachePolicy) error {
 	f, err := storage.OpenFile(path)
 	if err != nil {
 		return Err(nil, 404)
@@ -117,7 +155,7 @@ func serveFile(w http.ResponseWriter, r *http.Request, path, mime, download stri
 	if mime != "" {
 		h.Set("Content-Type", mime)
 	}
-	h.Set("Cache-Control", "private, no-store")
+	h.Set("Cache-Control", cache.header())
 	h.Set("ETag", fmt.Sprintf(`"%d-%d-%d"`, fi.ModTime().Unix(), fi.Size(), adler32.Checksum([]byte(path))))
 	if download != "" {
 		h.Set("Content-Disposition", contentDisposition(download))

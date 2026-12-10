@@ -402,16 +402,16 @@ func Register(a *app.App) {
 			if err != nil {
 				return err
 			}
-			var path string
+			var f mediaFile
 			if video {
-				path, err = s.PhotoPath(r.Context(), uid, id, false)
+				f, err = s.photoFile(r.Context(), uid, id, false)
 			} else {
-				path, err = s.PreviewPath(r.Context(), uid, id, thumb)
+				f, err = s.previewFile(r.Context(), uid, id, thumb)
 			}
 			if err != nil {
 				return err
 			}
-			return serveFile(w, r, path, MIME(path), "")
+			return serveFileCached(w, r, f.Path, MIME(f.Path), "", mediaCache(r, f))
 		}
 	}
 	handle("GET /photo/render/{token}", bin("path", view(false, false)))
@@ -425,7 +425,8 @@ func Register(a *app.App) {
 			if err != nil {
 				return err
 			}
-			return serveFile(w, r, p, MIME(p), "")
+			// Revalidated, so a withdrawn share stops working for browsers that cached it.
+			return serveFileCached(w, r, p, MIME(p), "", revalidate)
 		})
 	}
 	handle("GET /photo/renderToken", sharedView(false))
@@ -550,7 +551,7 @@ func Register(a *app.App) {
 		if err != nil {
 			return err
 		}
-		return serveFile(w, r, p, "video/mp4", "")
+		return serveFileCached(w, r, p, "video/mp4", "", revalidate)
 	}))
 	handle("GET /photo/downloadLive/{token}", bin("path", func(w http.ResponseWriter, r *http.Request, uid int64) error {
 		id, err := qint(r, "photoId")

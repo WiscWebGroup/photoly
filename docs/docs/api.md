@@ -29,6 +29,17 @@ Legacy operations usually return HTTP 200 even for business failures. Check `msg
 
 `GET /healthz` reports database/controller readiness, including maintenance state. `GET /demo` exposes only the intentionally public demo configuration. Browser AI uses `/ai/preference`, `/ai/index`, `/ai/index/pending`, `/ai/search/vector`, photo/upload embedding endpoints and pinned `/models/...` assets; the complete contracts are in Swagger. Never substitute an API credential for an account session on these routes. `PUT /ai/preference` with `{"search": false}` turns off the account's own AI search. Administrators set per-account permissions with `PATCH /admin/users/{userId}/ai`.
 
+## Media caching
+
+Photo lists (`/photo/getByNamespace`, `/photo/getByGallery`, `/photo/getByTags`, `/photo/getByDate` and `/photo/searchPhoto`) include each photo's `contentVersion`, which increases whenever the file content is replaced. Pass it to `/photo/render/{token}`, `/photo/renderThumbnail/{token}` or `/photo/renderV/{token}` as the `contentVersion` query parameter:
+
+- When it matches the photo's current version, the response is sent with `Cache-Control: private, max-age=31536000, immutable`, so the browser keeps it and does not ask again.
+- Without it, with an older version, or when a missing thumbnail falls back to the original file, the response is `private, no-cache`: the browser keeps a copy but checks it on each use, and an unchanged file is answered with `304 Not Modified`.
+
+Public share links (`/photo/renderToken`, `/photo/renderVToken`) and Live Photo videos are always `private, no-cache`, so a withdrawn share stops working at once. Downloads, QR codes and API-token media stay `private, no-store`.
+
+Cached images stay in the browser after signing out. On a shared computer, use a private window or clear the browser's cache after use.
+
 ## Feature endpoints
 
 - Uploads and quotas: [Groups and quotas](administration/groups-and-quotas.md)

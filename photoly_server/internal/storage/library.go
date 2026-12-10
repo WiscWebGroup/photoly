@@ -28,11 +28,26 @@ type Source struct {
 	Revision      int64
 }
 
+// sourceCols are the storage_source columns scanned by sourceDest, qualified by alias s.
+const sourceCols = `s.id,s.user_id,s.kind,s.root_path,s.enabled,s.config,s.secret,s.managed_by,s.is_default,s.config_version,s.revision`
+
+func (s *Source) dest() []any {
+	return []any{&s.ID, &s.UserID, &s.Kind, &s.Root, &s.Enabled, &s.Config, &s.Secret, &s.ManagedBy, &s.Default, &s.ConfigVersion, &s.Revision}
+}
+
+// usable refuses a disabled source unless the context allows inactive sources.
+func (s Source) usable(ctx context.Context) error {
+	if !s.Enabled && ctx.Value(inactiveKey{}) != true {
+		return errors.New("storage_source_disabled")
+	}
+	return nil
+}
+
 func GetSource(ctx context.Context, q dbgen.DBTX, id int64) (Source, error) {
 	var s Source
-	err := q.QueryRow(ctx, `SELECT id,user_id,kind,root_path,enabled,config,secret,managed_by,is_default,config_version,revision FROM storage_source WHERE id=$1`, id).Scan(&s.ID, &s.UserID, &s.Kind, &s.Root, &s.Enabled, &s.Config, &s.Secret, &s.ManagedBy, &s.Default, &s.ConfigVersion, &s.Revision)
-	if err == nil && !s.Enabled && ctx.Value(inactiveKey{}) != true {
-		err = errors.New("storage_source_disabled")
+	err := q.QueryRow(ctx, `SELECT `+sourceCols+` FROM storage_source s WHERE s.id=$1`, id).Scan(s.dest()...)
+	if err == nil {
+		err = s.usable(ctx)
 	}
 	return s, err
 }
@@ -125,6 +140,66 @@ func SourceRoot(root string, s Source) (string, error) {
 
 // Folder resolves a tree by IDs. A mount stops traversal even though its UI parent
 // is the user's root. No descendant stores an absolute path.
+// folderChain walks from folder id up to its root or mount point in one query and
+// returns the names below that point, deepest first, with the folder's source.
+// Errors match a row-by-row walk: pgx.ErrNoRows for a missing folder, folder_cycle,
+// cross_source_move, or the source's own error.
+func folderChain(ctx context.Context, q dbgen.DBTX, id int64) ([]string, Source, error) {
+	var source Source
+	rows, err := q.Query(ctx, `WITH RECURSIVE walk AS (
+  SELECT ns_id,ns_name,ns_parent_id,source_id,is_mount,0 AS depth,ARRAY[ns_id] AS seen FROM namespace WHERE ns_id=$1
+  UNION ALL
+  SELECT n.ns_id,n.ns_name,n.ns_parent_id,n.source_id,n.is_mount,w.depth+1,w.seen||n.ns_id
+  FROM walk w JOIN namespace n ON n.ns_id=w.ns_parent_id
+  WHERE w.ns_parent_id<>-1 AND NOT w.is_mount AND n.ns_id<>ALL(w.seen)
+)
+SELECT ns_id,ns_name,ns_parent_id,source_id,is_mount FROM walk ORDER BY depth`, id)
+	if err != nil {
+		return nil, source, err
+	}
+	type step struct {
+		id, parent, sid int64
+		name            string
+		mount           bool
+	}
+	var chain []step
+	for rows.Next() {
+		var v step
+		if err = rows.Scan(&v.id, &v.name, &v.parent, &v.sid, &v.mount); err != nil {
+			rows.Close()
+			return nil, source, err
+		}
+		chain = append(chain, v)
+	}
+	rows.Close()
+	if err = rows.Err(); err != nil {
+		return nil, source, err
+	}
+	if len(chain) == 0 {
+		return nil, source, pgx.ErrNoRows
+	}
+	if source, err = GetSource(ctx, q, chain[0].sid); err != nil {
+		return nil, source, err
+	}
+	seen := map[int64]bool{}
+	var parts []string
+	for _, v := range chain {
+		seen[v.id] = true
+		if v.sid != source.ID {
+			return nil, source, errors.New("cross_source_move")
+		}
+		if v.parent == -1 || v.mount {
+			return parts, source, nil
+		}
+		parts = append(parts, v.name)
+	}
+	// The walk stopped before a root: the next parent was already visited or is missing.
+	if seen[chain[len(chain)-1].parent] {
+		return nil, source, errors.New("folder_cycle")
+	}
+	return nil, source, pgx.ErrNoRows
+}
+
 func Folder(ctx context.Context, q dbgen.DBTX, root string, id int64) (string, Source, error) {
 	requestedID := id
 	if _, transaction := q.(interface{ StorageMutation() }); transaction {
@@ -145,35 +220,9 @@ func Folder(ctx context.Context, q dbgen.DBTX, root string, id int64) (string, S
 		return "", Source{}, e
 	}
 	root = canonical
-	var parts []string
-	seen := map[int64]bool{}
-	var source Source
-	for {
-		if seen[id] {
-			return "", source, errors.New("folder_cycle")
-		}
-		seen[id] = true
-		var name string
-		var parent, sid int64
-		var mount bool
-		if err := q.QueryRow(ctx, `SELECT ns_name,ns_parent_id,source_id,is_mount FROM namespace WHERE ns_id=$1`, id).Scan(&name, &parent, &sid, &mount); err != nil {
-			return "", source, err
-		}
-		if source.ID == 0 {
-			s, err := GetSource(ctx, q, sid)
-			if err != nil {
-				return "", s, err
-			}
-			source = s
-		}
-		if source.ID != sid {
-			return "", source, errors.New("cross_source_move")
-		}
-		if parent == -1 || mount {
-			break
-		}
-		parts = append(parts, name)
-		id = parent
+	parts, source, err := folderChain(ctx, q, id)
+	if err != nil {
+		return "", source, err
 	}
 	for i, j := 0, len(parts)-1; i < j; i, j = i+1, j-1 {
 		parts[i], parts[j] = parts[j], parts[i]
@@ -322,12 +371,13 @@ func Resolve(ctx context.Context, q dbgen.DBTX, root, owner, photoUUID, role str
 	root = canonical
 	var pid, ns, sid, contentVersion int64
 	var filename, version string
-	err := q.QueryRow(ctx, `SELECT p.photo_id,coalesce(a.namespace_id,p.ns_id),p.source_id,a.filename,a.version,p.content_version FROM photo p JOIN "user" u USING(user_id) JOIN media_asset a USING(photo_id) WHERE u.uuid=$1 AND p.photo_uuid=$2 AND a.role=$3`, owner, photoUUID, role).Scan(&pid, &ns, &sid, &filename, &version, &contentVersion)
+	var s Source
+	// The source is read in the same round trip (GetSource semantics, including the disabled check).
+	err := q.QueryRow(ctx, `SELECT p.photo_id,coalesce(a.namespace_id,p.ns_id),p.source_id,a.filename,a.version,p.content_version,`+sourceCols+` FROM photo p JOIN "user" u USING(user_id) JOIN media_asset a USING(photo_id) JOIN storage_source s ON s.id=p.source_id WHERE u.uuid=$1 AND p.photo_uuid=$2 AND a.role=$3`, owner, photoUUID, role).Scan(append([]any{&pid, &ns, &sid, &filename, &version, &contentVersion}, s.dest()...)...)
 	if err != nil {
 		return "", err
 	}
-	s, err := GetSource(ctx, q, sid)
-	if err != nil {
+	if err = s.usable(ctx); err != nil {
 		return "", err
 	}
 	if s.Kind == "local" || s.Tree() {

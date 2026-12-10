@@ -7,6 +7,14 @@ SELECT * FROM photo WHERE photo_uuid = @photo_uuid::text;
 -- name: GetUserPhoto :one
 SELECT * FROM photo WHERE photo_id = @photo_id::int AND user_id = @user_id::int;
 
+-- Everything a media request needs before it resolves a file, in one round trip.
+-- name: GetMediaPhoto :one
+SELECT sqlc.embed(p), u.uuid AS user_uuid,
+	coalesce(m.has_preview, false)::boolean AS has_preview,
+	EXISTS (SELECT 1 FROM video_thumbnail_job v WHERE v.photo_id = p.photo_id AND v.content_version = p.content_version AND v.state = 'ready')::boolean AS video_thumbnail_ready
+FROM photo p JOIN "user" u ON u.user_id = p.user_id LEFT JOIN photo_media m ON m.photo_id = p.photo_id
+WHERE p.photo_id = @photo_id::int AND p.user_id = @user_id::int AND photo_visible(p.storage_id, p.user_id);
+
 -- name: ListPhotosByNamespace :many
 SELECT * FROM photo
 WHERE user_id = @user_id::int AND ns_id IS NOT DISTINCT FROM sqlc.narg(ns_id)::int AND photo_visible(storage_id, user_id)

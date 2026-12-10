@@ -522,6 +522,7 @@ const imageUrl = computed(
     photoUrl(
       info.value!.photoId,
       notesPanel.value?.open && liveInfo.value?.animated ? 'renderThumbnail' : 'render',
+      info.value!.contentVersion,
     ) + (version.value ? `&v=${version.value}` : ''),
 )
 const params = computed(() => ({ photoId: info.value?.photoId }))
@@ -1444,8 +1445,8 @@ const overlay = 'dark text-foreground'
                   <VideoPlayer
                     v-else-if="kind === 'video'"
                     ref="videoPlayer"
-                    :src="photoUrl(info.photoId, 'renderV')"
-                    :poster="photoUrl(info.photoId, 'renderThumbnail')"
+                    :src="photoUrl(info.photoId, 'renderV', info.contentVersion)"
+                    :poster="photoUrl(info.photoId, 'renderThumbnail', info.contentVersion)"
                     :media-id="`${info.photoId}:${version}`"
                     @ready="mediaReady"
                     @error="mediaFailure = 'Could not load this media. Please retry.'"
@@ -1498,7 +1499,7 @@ const overlay = 'dark text-foreground'
               >
                 <img
                   v-if="mediaKind(item.photo.format) === 'photo'"
-                  :src="photoUrl(item.photo.photoId, 'renderThumbnail')"
+                  :src="photoUrl(item.photo.photoId, 'renderThumbnail', item.photo.contentVersion)"
                   alt=""
                   loading="lazy"
                   draggable="false"
@@ -1893,7 +1894,7 @@ const overlay = 'dark text-foreground'
           <div class="flex items-center gap-3 rounded-lg border bg-white/4 p-2.5">
             <img
               v-if="kind === 'photo'"
-              :src="photoUrl(info.photoId, 'renderThumbnail')"
+              :src="photoUrl(info.photoId, 'renderThumbnail', info.contentVersion)"
               alt=""
               class="size-12 shrink-0 rounded-md object-cover"
             />

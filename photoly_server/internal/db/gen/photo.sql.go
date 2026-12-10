@@ -87,6 +87,57 @@ func (q *Queries) GalleryPhotoExists(ctx context.Context, arg GalleryPhotoExists
 	return column_1, err
 }
 
+const getMediaPhoto = `-- name: GetMediaPhoto :one
+SELECT p.photo_id, p.photo_name, p.upload_date, p.format, p.ns_id, p.visibility, p.token, p.photo_uuid, p.user_id, p.content_version, p.content_sha256, p.storage_id, p.source_id, p.file_name, p.fs_identity, p.fs_size, p.fs_mtime, p.missing_scans, p.remote_version, u.uuid AS user_uuid,
+	coalesce(m.has_preview, false)::boolean AS has_preview,
+	EXISTS (SELECT 1 FROM video_thumbnail_job v WHERE v.photo_id = p.photo_id AND v.content_version = p.content_version AND v.state = 'ready')::boolean AS video_thumbnail_ready
+FROM photo p JOIN "user" u ON u.user_id = p.user_id LEFT JOIN photo_media m ON m.photo_id = p.photo_id
+WHERE p.photo_id = $1::int AND p.user_id = $2::int AND photo_visible(p.storage_id, p.user_id)
+`
+
+type GetMediaPhotoParams struct {
+	PhotoID int64
+	UserID  int64
+}
+
+type GetMediaPhotoRow struct {
+	Photo               Photo
+	UserUuid            *string
+	HasPreview          bool
+	VideoThumbnailReady bool
+}
+
+// Everything a media request needs before it resolves a file, in one round trip.
+func (q *Queries) GetMediaPhoto(ctx context.Context, arg GetMediaPhotoParams) (GetMediaPhotoRow, error) {
+	row := q.db.QueryRow(ctx, getMediaPhoto, arg.PhotoID, arg.UserID)
+	var i GetMediaPhotoRow
+	err := row.Scan(
+		&i.Photo.PhotoID,
+		&i.Photo.PhotoName,
+		&i.Photo.UploadDate,
+		&i.Photo.Format,
+		&i.Photo.NsID,
+		&i.Photo.Visibility,
+		&i.Photo.Token,
+		&i.Photo.PhotoUuid,
+		&i.Photo.UserID,
+		&i.Photo.ContentVersion,
+		&i.Photo.ContentSha256,
+		&i.Photo.StorageID,
+		&i.Photo.SourceID,
+		&i.Photo.FileName,
+		&i.Photo.FsIdentity,
+		&i.Photo.FsSize,
+		&i.Photo.FsMtime,
+		&i.Photo.MissingScans,
+		&i.Photo.RemoteVersion,
+		&i.UserUuid,
+		&i.HasPreview,
+		&i.VideoThumbnailReady,
+	)
+	return i, err
+}
+
 const getPhoto = `-- name: GetPhoto :one
 SELECT photo_id, photo_name, upload_date, format, ns_id, visibility, token, photo_uuid, user_id, content_version, content_sha256, storage_id, source_id, file_name, fs_identity, fs_size, fs_mtime, missing_scans, remote_version FROM photo WHERE photo_id = $1::int AND photo_visible(storage_id,user_id)
 `
