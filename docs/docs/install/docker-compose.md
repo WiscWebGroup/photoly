@@ -26,6 +26,12 @@ Never run `docker compose down -v` on a production deployment. It deletes the da
 
 The frontend uses a same-origin `/api` proxy. Browser API requests follow the address in the address bar. Share links copied in the web app follow its API address, including the current host and `/api` prefix. Legacy API clients that omit `shareBase` use `PUBLIC_BASE_URL`. A recipient must be able to reach that address.
 
+## Reverse proxies and performance
+
+The `web` container compresses text responses (the app's scripts and styles, and API JSON such as photo lists) with gzip. Photos and videos are already compressed and are sent as they are. Browsers keep thumbnails and images in their cache; see [Media caching](../api.md#media-caching).
+
+If you put another reverse proxy in front of Photoly, keep the `Cache-Control`, `ETag` and `Last-Modified` headers of `/api` responses as they are. Serving over HTTPS with HTTP/2 also lets the browser fetch many thumbnails at once.
+
 ## AI
 
 A new install starts with AI on, and AI search works for every account. By default each user's browser runs the models, so the browser downloads a model the first time it needs one. The server downloads a model only when you or a user choose server processing. To turn AI off, open **AI Management** and select **Pause AI**.
